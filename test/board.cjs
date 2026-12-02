@@ -96,6 +96,7 @@ const monday = (back) => { const d = new Date(); d.setUTCDate(d.getUTCDate() - (
   const kopf = (await karte.locator("tr").first().textContent()).replace(/\s+/g, " ");
   ok(/Wochen/.test(kopf) && /Einheiten/.test(kopf) && /Rekord/.test(kopf), "die Spalten stehen da: " + kopf.trim());
   ok(!/Angesammelt|€/.test(kopf), "die Euro-Spalte ist weg");
+  ok(!/\u{1F525}/u.test(kopf), "die aktuelle Serie steht nur im Wochenstand, nicht doppelt");
 
   const zeilen = () => karte.locator("tr:not(:first-child)").allTextContents()
     .then((xs) => xs.map((x) => x.replace(/\s+/g, " ").trim()));
