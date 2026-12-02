@@ -41,6 +41,28 @@ const monday = (back) => { const d = new Date(); d.setUTCDate(d.getUTCDate() - (
   ok(r.weeksDone === 5 && r.weeks === 5, "wer immer durchkommt, hat alle abgeschlossenen Wochen (" + r.weeksDone + "/" + r.weeks + ")");
   ok(r.bestStreak === 6 && r.streak === 6, "die laufende Woche zählt in der Serie schon mit (" + r.streak + ")");
 
+  console.log("\n== Die erste Woche der echten Gruppe ==");
+  // So stand es am 2.12.2026: Woche ab 23.11. abgeschlossen, alle mit mindestens
+  // zwei Einheiten, Philipp mit fünf. Die laufende Woche hat schon Einträge.
+  {
+    const G = [["Franz", 96], ["Philipp", 97], ["Simone", 98], ["Svenja", 99]].map(([name, id]) => ({ id, name, joined: "2026-11-24" }));
+    const e = (id, ...dates) => dates.map((date) => ({ member_id: id, date, kind: "workout" }));
+    const entries = [
+      ...e(96, "2026-11-23", "2026-11-28", "2026-12-01"),
+      ...e(97, "2026-11-24", "2026-11-26", "2026-11-28", "2026-11-29", "2026-11-29", "2026-12-02"),
+      ...e(98, "2026-11-28", "2026-11-29"),
+      ...e(99, "2026-11-23", "2026-11-29"),
+    ];
+    const set = { required: 2, fine: 20, sickMax: 2, start: "2026-11-23", bonus: 1, bonusCost: 3,
+      bonusSince: "2026-11-24", creditSteps: [1, 0.5, 0.3], creditMax: 9 };
+    const g = settle({ members: G, entries, settings: set, today: "2026-12-02" });
+    ok(G.every((m) => g[m.id].weeksDone === 1 && g[m.id].weeks === 1), "alle haben die erste Woche geschafft (1/1)");
+    ok(g[97].sessions === 6 && g[96].sessions === 3 && g[98].sessions === 2,
+       "Einheiten zählen seit dem Start, nicht nur diese Woche (" + G.map((m) => g[m.id].sessions).join("/") + ")");
+    ok(g[97].credits === 1.8, "Philipps fünf Einheiten bringen 1 + 0,5 + 0,3 Guthaben (" + g[97].credits + ")");
+    ok(g[96].credits === 0 && g[99].credits === 0, "wer genau das Ziel schafft, sammelt nichts");
+  }
+
   console.log("\n== In der App ==");
   const s0 = await api("state");
   for (const m of s0.data.members) await api("member/" + m.id, "DELETE");
@@ -95,6 +117,28 @@ const monday = (back) => { const d = new Date(); d.setUTCDate(d.getUTCDate() - (
   await karte.locator('th:has-text("Rekord")').click();
   z = await zeilen();
   ok(/Ben/.test(z[0]), "nach Rekord sortiert führt Ben");
+
+  console.log("\n== Ohne festen Start ==");
+  // Ohne gespeicherten Start fing die Challenge jeden Montag neu an - alle
+  // abgeschlossenen Wochen und Einheiten fielen aus der Abrechnung.
+  await api("settings", "POST", { start: null, bonus: true });
+  // Carla: genauso viele Wochen wie Ben, aber mehr Einheiten - sie steht vor ihm.
+  const carla = (await api("member", "POST", { name: "Carla", joined: monday(3) })).data.id;
+  for (const b of [3, 2, 1]) await eintrag(carla, b, 3);
+  const s1 = (await api("state")).data;
+  ok(s1.settings.start === monday(3), "der Start ist der erste Beitritt (" + s1.settings.start + ")");
+  ok(s1.stats[ben].weeksDone === 3 && s1.stats[ben].weeks === 3, "die abgeschlossenen Wochen bleiben (" + s1.stats[ben].weeksDone + "/" + s1.stats[ben].weeks + ")");
+  ok(s1.stats[anna].sessions === 8, "die Einheiten der Vorwochen zählen weiter (" + s1.stats[anna].sessions + ")");
+
+  await page.reload({ waitUntil: "networkidle" });
+  await karte.waitFor();
+  z = await zeilen();
+  ok(/^🥇 Carla/.test(z[0]) && /^🥈 Ben/.test(z[1]),
+     "bei gleich vielen Wochen entscheiden die Einheiten (" + z[0] + " | " + z[1] + ")");
+  const kopf2 = (await karte.locator("tr").first().textContent());
+  ok(/✨/.test(kopf2), "die Guthaben-Spalte steht da, auch wenn noch niemand welches hat");
+  await karte.locator('th:has-text("✨")').click();
+  ok((await zeilen()).length === 3, "nach Guthaben lässt sich sortieren");
 
   ok(errors.length === 0, "keine JavaScript-Fehler" + (errors.length ? ": " + errors[0] : ""));
   await browser.close();

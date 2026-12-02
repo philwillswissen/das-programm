@@ -458,8 +458,9 @@ const INFOS = () => { const S = (D && D.settings) || {}; return {
        ausgegeben ist. So viel könnt ihr also noch verplanen. Steht dort ein Minus,
        wurde schon mehr ausgelegt, als bisher zusammengekommen ist.</p>`],
   rangliste: ["So liest sich die Rangliste", `
-    <p>Die Medaillen gehen nach <b>erfolgreich abgeschlossenen Wochen</b> – unabhängig davon,
-       wonach die Tabelle gerade sortiert ist.</p>
+    <p>Die Medaillen gehen nach <b>erfolgreich abgeschlossenen Wochen</b>, bei Gleichstand
+       entscheidet die Zahl aller Einheiten – unabhängig davon, wonach die Tabelle gerade sortiert ist.</p>
+    <p><b>Einheiten</b> zählt alle Einheiten seit dem Start, nicht nur die laufende Woche.</p>
     <p>Ein Tipp auf eine Spaltenüberschrift sortiert danach, ein zweiter Tipp dreht die Reihenfolge um.</p>
     <p>\u{1F525} ist die aktuelle Serie, <b>Rekord</b> die längste.${S.bonus
       ? ` ✨ ist das Guthaben; ${S.bonusCost} davon decken eine fehlende Einheit.` : ""}</p>`],
@@ -690,6 +691,7 @@ function viewHome() {
     sessions: m => st[m.id].sessions,
     streak: m => st[m.id].streak,
     bestStreak: m => st[m.id].bestStreak,
+    credits: m => st[m.id].credits,
   };
   const board = [...D.members].sort((a, b) => {
     const f = SPALTEN[boardSort.key] || SPALTEN.weeksDone;
@@ -726,14 +728,14 @@ function viewHome() {
     <div class="legend-cells"><span><span class="cell ok">3</span>geschafft</span>
       <span><span class="cell miss">1</span>verpasst</span><span>Zahl = Einheiten der Woche</span></div></div>`;
 
-  // Die Guthaben-Spalte nur, wenn jemand welches hat - eine Spalte voller Nullen sagt nichts.
-  const showCredits = s.bonus && D.members.some(m => st[m.id].credits > 0);
+  // Guthaben steht immer da, sobald die Regel an ist - auch bei null, damit man sieht, wo man steht.
+  const showCredits = !!s.bonus;
   const rangliste = `<div class="card"><h2>Rangliste${infoBtn("rangliste")}</h2><div class="tbl-wrap"><table class="board">
     <tr><th></th>${th("weeksDone", "Wochen", "erfolgreich abgeschlossene Wochen")}
       ${th("sessions", "Einheiten", "Einheiten insgesamt")}
       ${th("streak", "\u{1F525}", "aktuelle Serie")}
       ${th("bestStreak", "Rekord", "längste Serie")}
-      ${showCredits ? '<th title="Guthaben">✨</th>' : ""}</tr>
+      ${showCredits ? th("credits", "✨", "Guthaben") : ""}</tr>
     ${board.map(m => {
       const b = st[m.id], i = rang.get(m.id);
       return `<tr><td class="who">${["🥇", "🥈", "🥉"][i] || i + 1 + "."}&nbsp;${esc(m.name)}</td>
