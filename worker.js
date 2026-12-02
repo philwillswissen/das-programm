@@ -126,8 +126,16 @@ async function migrate(db) {
   await migrated;
 }
 
+async function firstDay(db) {
+  const row = await db
+    .prepare("SELECT (SELECT min(joined) FROM members WHERE joined IS NOT NULL AND joined <> '') AS j, (SELECT min(date) FROM entries) AS e")
+    .first();
+  const day = [row?.j, row?.e].find(isDate);
+  return weekOf(day || today());
+}
+
 async function loadSettings(db) {
-  const out = { ...DEFAULTS, start: weekOf(today()) };
+  const out = { ...DEFAULTS };
   const { results } = await db.prepare("SELECT k,v FROM settings").all();
   for (const row of results) {
     // Abgeschaffte Einstellungen bleiben in der Datenbank liegen - hier enden sie.
@@ -136,6 +144,11 @@ async function loadSettings(db) {
   }
   // Ein leer gespeicherter Ort soll nicht den Standardort aushebeln.
   if (!out.place) out.place = DEFAULTS.place;
+  // Ohne gespeicherten Start beginnt die Challenge mit dem ersten Teilnehmer
+  // (ersatzweise dem ersten Eintrag). Frueher galt hier "diese Woche" - damit
+  // fing die Challenge jeden Montag von vorn an, und alle abgeschlossenen
+  // Wochen, Einheiten und Guthaben fielen aus der Abrechnung.
+  if (!isDate(out.start)) out.start = await firstDay(db);
   return out;
 }
 
@@ -572,7 +585,11 @@ export default {
             v = list;
           }
           else if (key === "bonusSince") { if (!isDate(v)) continue; }
-          else if (key === "start") { if (!isDate(v)) continue; }
+          else if (key === "start") {
+            // Leer heisst: kein fester Start, die Challenge beginnt mit dem ersten Teilnehmer.
+            if (v === null || v === "") { stmts.push(db.prepare("DELETE FROM settings WHERE k='start'")); continue; }
+            if (!isDate(v)) continue;
+          }
           else {
             v = Number(v);
             if (!isFinite(v) || v < 0) continue;
