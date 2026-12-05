@@ -226,6 +226,16 @@ let dev;
   await sleep(1000);
   ok(real.data.nudges.length === 0 && received.length === 0, "in derselben Woche kommt kein zweiter");
 
+  console.log("\n== Fr/Sa auch bei null ==");
+  // Ben hat Mi/Do seinen Anstoss bekommen und steht Freitag/Samstag immer noch bei null.
+  const pushB = slotFor(ben, monday, "push");
+  const dayPB = new Date(Date.parse(monday) + ((pushB.dow + 6) % 7) * 864e5).toISOString().slice(0, 10);
+  res = await api("nudges", "POST", { now: atBerlin(dayPB, pushB.hour) });
+  const fr = res.data.nudges.find((n) => n.member === "Ben");
+  ok(fr && fr.kind === "push", "wer am Wochenende noch bei null steht, bekommt den Schubs Fr/Sa");
+  ok(fr && !/Fast geschafft|Eine hast du|fehlt noch/.test(fr.body) && !/undefined|NaN/.test(fr.body),
+     "der Text tut nicht so, als wäre schon eine erledigt: \u201E" + (fr && fr.body) + "\u201C");
+
   console.log("\n== Wetter ==");
   // workerd loest im Testcontainer keine Namen auf, deshalb hier direkt.
   const mem = new Map();

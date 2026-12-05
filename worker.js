@@ -1049,7 +1049,12 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
     const { credit } = standings.get(member.id);
     if (credit >= required) continue;
 
-    const kind = force || (credit === 0 ? "start" : "push");
+    // Mo-Do: wer noch bei null steht, bekommt den Anstoss Mi/Do ("start").
+    // Ab Freitag gilt fuer alle, die ihr Ziel nicht haben, der Schubs Fr/Sa
+    // ("push") - auch wenn sie immer noch bei null stehen. Vorher hing das
+    // nur am Stand: wer Freitag noch nichts hatte, blieb bei "start", dessen
+    // Fenster schon vorbei war, und bekam bis Sonntag gar nichts.
+    const kind = force || (credit === 0 && here.dow >= 1 && here.dow <= 4 ? "start" : "push");
     const effective = force || (here.dow === 0 && credit < required ? "last" : kind);
     const slot = slotFor(member.id, week, effective);
     if (!force && (here.dow !== slot.dow || here.hour !== slot.hour)) continue;
@@ -1071,6 +1076,7 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
         dow: here.dow,
         days: daysLeft,
         left: Math.max(1, required - credit),
+        done: credit,
         required,
         fine: settings.fine,
         currency: settings.currency,
@@ -1095,6 +1101,9 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
         const status = await sendPush(env, sub, msg);
         if (status === 404 || status === 410)
           await db.prepare("DELETE FROM subs WHERE device=?").bind(sub.device).run();
+        // Sonst sieht man nicht, ob der Push-Dienst (FCM, Apple) abgelehnt hat.
+        if (status < 200 || status >= 300)
+          console.log("Nudge abgelehnt", member.name, new URL(sub.endpoint).host, status);
       } catch (e) { console.log("Nudge fehlgeschlagen", String(e)); }
     }
   }
