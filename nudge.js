@@ -182,7 +182,7 @@ function suggestion(favs, weather, tzDow, seed) {
 }
 
 function opener(kind, ctx, seed) {
-  const { name, streak, left, days, required, fine, currency, aheadOf } = ctx;
+  const { name, streak, left, days, required, fine, currency, aheadOf, done = 1 } = ctx;
   const unit = (n) => (n === 1 ? "Einheit" : "Einheiten");
 
   if (kind === "last") {
@@ -191,6 +191,17 @@ function opener(kind, ctx, seed) {
       `Heute oder ${fine} ${currency}: noch ${left} ${unit(left)}.`,
       `Sonntag. Noch ${left} ${unit(left)} zwischen dir und ${fine} ${currency}.`,
     ], seed);
+  }
+
+  if (kind === "push" && done <= 0) {
+    // Freitag oder Samstag und noch nichts eingetragen.
+    const base = [
+      `Noch ${left} ${unit(left)} bis Sonntag, ${name}. Das geht noch.`,
+      `Das Wochenende reicht noch für ${left} ${unit(left)}, ${name}.`,
+      `Noch ${days} Tage, noch ${left} ${unit(left)}. Heute anfangen?`,
+    ];
+    if (streak >= 2) base.unshift(`Deine Serie steht bei ${streak} Wochen. Noch ${left} ${unit(left)} bis Sonntag, um sie zu halten.`);
+    return pick(base, seed);
   }
 
   if (kind === "push") {
