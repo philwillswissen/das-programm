@@ -141,6 +141,33 @@ const monday = (back) => { const d = new Date(); d.setUTCDate(d.getUTCDate() - (
   await karte.locator('th:has-text("✨")').click();
   ok((await zeilen()).length === 3, "nach Guthaben lässt sich sortieren");
 
+  console.log("\n== Gleichstand ==");
+  // Dora: genau wie Ben - gleich viele Wochen und Einheiten. Sie teilen sich
+  // Platz 2, Anna rückt auf Platz 4 (1, 2, 2, 4).
+  const dora = (await api("member", "POST", { name: "Dora", joined: monday(3) })).data.id;
+  for (const b of [3, 2, 1]) await eintrag(dora, b, 2);
+  const s2 = (await api("state")).data.stats;
+  ok(s2[dora].weeksDone === s2[ben].weeksDone && s2[dora].sessions === s2[ben].sessions, "Dora und Ben liegen gleichauf");
+  await page.reload({ waitUntil: "networkidle" });
+  await karte.waitFor();
+  z = await zeilen();
+  const zeile = (n) => z.find((x) => x.includes(n)) || "";
+  ok(/^🥇 Carla/.test(zeile("Carla")), "Carla bleibt vorn (" + zeile("Carla") + ")");
+  ok(/^🥈 Ben/.test(zeile("Ben")) && /^🥈 Dora/.test(zeile("Dora")),
+     "bei gleichen Wochen und Einheiten gibt es die Medaille doppelt (" + zeile("Ben") + " | " + zeile("Dora") + ")");
+  ok(/^4\. Anna/.test(zeile("Anna")), "danach wird Platz 3 übersprungen (" + zeile("Anna") + ")");
+  // Gleichstand weiter hinten: Emil wie Anna -> beide 4.
+  const emil = (await api("member", "POST", { name: "Emil", joined: monday(3) })).data.id;
+  await eintrag(emil, 3, 8);
+  await page.reload({ waitUntil: "networkidle" });
+  await karte.waitFor();
+  z = await zeilen();
+  ok(/^4\. Anna/.test(zeile("Anna")) && /^4\. Emil/.test(zeile("Emil")),
+     "auch hinter dem Podest teilen sich Gleichauf-Liegende den Platz (" + zeile("Anna") + " | " + zeile("Emil") + ")");
+  await karte.locator('th:has-text("Rekord")').click();
+  z = await zeilen();
+  ok(/^🥈 Ben/.test(zeile("Ben")) && /^🥈 Dora/.test(zeile("Dora")), "geteilte Plätze bleiben beim Umsortieren");
+
   ok(errors.length === 0, "keine JavaScript-Fehler" + (errors.length ? ": " + errors[0] : ""));
   await browser.close();
   console.log(`\n${pass} ok, ${fail} fehlgeschlagen\n`);
