@@ -459,7 +459,8 @@ const INFOS = () => { const S = (D && D.settings) || {}; return {
        wurde schon mehr ausgelegt, als bisher zusammengekommen ist.</p>`],
   rangliste: ["So liest sich die Rangliste", `
     <p>Die Medaillen gehen nach <b>erfolgreich abgeschlossenen Wochen</b>, bei Gleichstand
-       entscheidet die Zahl aller Einheiten – unabhängig davon, wonach die Tabelle gerade sortiert ist.</p>
+       entscheidet die Zahl aller Einheiten – unabhängig davon, wonach die Tabelle gerade sortiert ist.
+       Wer bei beidem gleichauf liegt, teilt sich den Platz und bekommt dieselbe Medaille.</p>
     <p><b>Einheiten</b> zählt alle Einheiten seit dem Start, nicht nur die laufende Woche.</p>
     <p>Ein Tipp auf eine Spaltenüberschrift sortiert danach, ein zweiter Tipp dreht die Reihenfolge um.</p>
     <p><b>Rekord</b> ist die längste Serie, die aktuelle steht im Wochenstand.${S.bonus
@@ -682,10 +683,13 @@ function viewHome() {
   const ohnePerson = D.expenses.filter(x => !x.member_id).reduce((a, x) => a + x.amount, 0);
   const prev = [3, 2, 1].map(i => addW(cur, -i));
   // Medaillen gehen immer nach geschafften Wochen - unabhängig davon, wonach
-  // gerade sortiert ist.
-  const rang = new Map([...D.members]
-    .sort((a, b) => st[b.id].weeksDone - st[a.id].weeksDone || st[b.id].sessions - st[a.id].sessions)
-    .map((m, i) => [m.id, i]));
+  // gerade sortiert ist. Wer bei Wochen und Einheiten gleichauf liegt, teilt
+  // sich den Platz; der nächste wird übersprungen (1, 2, 3, 3, 5).
+  const vorn = (a, b) => st[b.id].weeksDone - st[a.id].weeksDone || st[b.id].sessions - st[a.id].sessions;
+  const reihe = [...D.members].sort(vorn);
+  const platz = new Map();
+  reihe.forEach((m, i) => platz.set(m.id, i && !vorn(reihe[i - 1], m) ? platz.get(reihe[i - 1].id) : i));
+  const rang = new Map(reihe.map((m, i) => [m.id, i]));
   const SPALTEN = {
     weeksDone: m => st[m.id].weeksDone,
     sessions: m => st[m.id].sessions,
@@ -735,7 +739,7 @@ function viewHome() {
       ${th("bestStreak", "Rekord", "längste Serie")}
       ${showCredits ? th("credits", "✨", "Guthaben") : ""}</tr>
     ${board.map(m => {
-      const b = st[m.id], i = rang.get(m.id);
+      const b = st[m.id], i = platz.get(m.id);
       return `<tr><td class="who">${["🥇", "🥈", "🥉"][i] || i + 1 + "."}&nbsp;${esc(m.name)}</td>
         <td class="nw">${b.weeksDone}/${b.weeks}${b.saved ? ` <span class="ok" title="mit Guthaben gerettet">✨</span>` : ""}</td>
         <td>${b.sessions}</td><td>${b.bestStreak || "–"}</td>
