@@ -20,7 +20,7 @@ npm run db -- "SELECT count(*) FROM entries"
 
 Er lehnt alles ab, was nicht `SELECT`, `PRAGMA`, `EXPLAIN` oder `WITH` ist.
 Es gibt dafür **keinen** Schalter. Schemaänderungen macht der Worker selbst
-beim Start – siehe `migrate()` und `ALTERS` in `worker.js`.
+beim Start – siehe `migrate()` und `ALTERS` in `migrate.js`.
 
 ## Wo getestet wird
 
@@ -74,6 +74,7 @@ Sicherungen landen in `backups/` und gehören nicht ins Repo.
 | Datei | Inhalt |
 |---|---|
 | `worker.js` | API, Schema, Auslieferung der Oberfläche, Cron, Push |
+| `migrate.js` | Schema anlegen und nachziehen, einmal je Isolate |
 | `stats.js` | Abrechnung einer Woche: Strafen, Serie, Guthaben |
 | `nudge.js` | Motivationsnachrichten: Zeitfenster, Textbausteine, Wetter |
 | `icu.js` | Import über intervals.icu: Zugang, Sportarten, Einheiten |
@@ -86,6 +87,15 @@ Sicherungen landen in `backups/` und gehören nicht ins Repo.
 Die Abrechnung läuft **nur** im Worker (`stats.js`). Die Oberfläche zeigt an,
 was `/api/state` liefert – sie rechnet nicht selbst, damit Anzeige und
 Benachrichtigungen nicht auseinanderlaufen.
+
+## Nichts über Anfragen hinweg teilen
+
+Workers erfüllt ein Promise nur in der Anfrage, die es angelegt hat. Ein
+Promise, ein DB-Ergebnis oder ein Client auf Modulebene, auf den spätere
+Anfragen warten, legt den ganzen Isolate lahm, sobald die erste Anfrage
+abbricht („This promise was created by a request that has since ended“).
+Auf Modulebene nur fertige Werte ablegen (z. B. `migrated = true`), nie
+laufende Arbeit. `test/migrate.test.mjs` prüft das.
 
 ## Einheiten an zwei Stellen
 

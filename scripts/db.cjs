@@ -6,7 +6,7 @@
 //
 // Gegen die veroeffentlichte Datenbank sind ausschliesslich Abfragen moeglich.
 // Es gibt keinen Schalter, der das aufhebt: Schemaaenderungen macht der Worker
-// selbst (migrate() in worker.js), und Daten gehoeren den Leuten, die sie
+// selbst (migrate() in migrate.js), und Daten gehoeren den Leuten, die sie
 // eingetragen haben.
 const { spawnSync } = require("node:child_process");
 

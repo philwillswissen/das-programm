@@ -10,6 +10,7 @@ const host = (() => { try { return new URL(BASE).hostname; } catch { return ""; 
 const isProduction = PRODUCTION.includes(host);
 
 const suites = [
+  ["Schema-Migration", "test/migrate.test.mjs"],
   ["API", "test/run.mjs"],
   ["Verschlüsselung (RFC 8291/8292)", "test/push.test.mjs"],
   ["Push von Ende zu Ende", "test/push-e2e.cjs"],
