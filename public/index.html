@@ -606,15 +606,16 @@ function submitPin() {
   const done = pinResolve; pinResolve = null; done();
 }
 
-async function api(p, method = "GET", body, _retry = 0) {
+async function api(p, method = "GET", body, _retry = 0, init = {}) {
   const r = await fetch("/api/" + p, {
+    ...init,
     method,
     headers: { "content-type": "application/json", "x-pin": pin },
     body: body ? JSON.stringify(body) : undefined,
   });
   if (r.status === 401) {
     await askPin(_retry > 0);
-    return api(p, method, body, _retry + 1);
+    return api(p, method, body, _retry + 1, init);
   }
   if (!r.ok && r.headers.get("content-type")?.includes("json")) {
     const e = await r.json().catch(() => ({}));
@@ -1746,7 +1747,7 @@ function viewSetMe() {
         <button class="x" title="Verbindung lösen" onclick="unlinkIcu()">✕</button></div>
         <button class="ghost" onclick="syncIcu()">Jetzt nachsehen</button>
         <div id="syncInfo" class="sub"></div>
-        <div class="hint">Jede neue Einheit ab 20 Minuten wird stündlich abgeholt und hier eingetragen – du musst nichts mehr tun.</div>`;
+        <div class="hint">Jede neue Einheit ab 20 Minuten wird nach wenigen Minuten abgeholt und hier eingetragen – du musst nichts mehr tun.</div>`;
       return `<div class="sub">Deine Einheiten aus Strava, Garmin, Wahoo &amp; Co. können sich von selbst eintragen.
         Dafür brauchst du ein kostenloses Konto bei <b>intervals.icu</b>, das deine Einheiten ohnehin schon einsammelt.</div>
         <ol style="font-size:14px;line-height:1.7;padding-left:20px">
@@ -1924,30 +1925,12 @@ const toggleBonus = guard(async () => {
 const parseSteps = (text) => String(text).split(/[\s;\/]+/).map(x => x.trim()).filter(Boolean)
   .map(x => Number(x.replace(",", "."))).filter(x => Number.isFinite(x) && x >= 0);
 
-const saveSteps = guard(async () => {
-  const list = parseSteps($("#creditSteps").value);
-  if (!list.length) return toast("Mindestens ein Wert, z. B. 1  0,5  0,3");
-  await api("settings", "POST", { creditSteps: list });
-  toast("Gemerkt.");
-  await load();
-});
-// Alle drei Guthaben-Werte mit einem Knopf - an den Server gehen dieselben Felder wie vorher.
+// Alle drei Guthaben-Werte mit einem Knopf.
 const saveCredit = guard(async () => {
   const list = parseSteps($("#creditSteps").value);
   if (!list.length) return toast("Mindestens ein Wert, z. B. 1  0,5  0,3");
   await api("settings", "POST", { creditSteps: list, creditMax: +$("#creditMax").value, bonusCost: +$("#bonusCost").value });
   toast("Gespeichert.");
-  await load();
-});
-const saveCreditMax = guard(async () => {
-  await api("settings", "POST", { creditMax: +$("#creditMax").value });
-  toast("Gemerkt.");
-  await load();
-});
-
-const saveBonusCost = guard(async () => {
-  await api("settings", "POST", { bonusCost: +$("#bonusCost").value });
-  toast("Gemerkt.");
   await load();
 });
 const toggleNudges = guard(async () => {
@@ -1992,10 +1975,8 @@ const previewNudge = guard(async () => {
 });
 
 const addMember = guard(async () => { const v = $("#nm").value.trim(); if (!v) return; await api("member", "POST", { name: v, joined: todayISO() }); await load(); });
-const renameMember = guard(async (id, name) => { await api("member", "POST", { id, name }); await load(); });
-const rejoinMember = guard(async (id, joined) => { const m = D.members.find(x => x.id === id); await api("member", "POST", { id, name: m.name, joined }); await load(); });
 const longDate = iso => new Date(iso + "T12:00:00").toLocaleDateString("de-DE", { day: "numeric", month: "short", year: "numeric" });
-// Name und Startdatum einer Person - dieselben zwei Aufrufe wie vorher, nur gesammelt.
+// Name und Startdatum einer Person in einem Fenster.
 function memberSheet(id) {
   const m = D.members.find(x => x.id === id);
   if (!m) return;
@@ -2063,6 +2044,7 @@ const uploadPhoto = guard(async file => {
   const photo = await shrink(file);
   await api("entry/" + photoFor + "/photo", "POST", { photo });
   photoCache.delete(String(photoFor));
+  photoFresh.add(String(photoFor));
   photoFor = null;
   toast("Foto angehängt.");
   await load();
@@ -2147,9 +2129,14 @@ function render() {
 }
 // Fotos: ein geladenes Bild bleibt im Speicher, neu geholt wird es nur, wenn es
 // sich geändert hat. Und erst, wenn es gleich auf den Bildschirm kommt.
-const photoCache = new Map();
+// Ein eben getauschtes Foto am Browser-Cache vorbei holen - der Server gibt
+// Fotos mit langer Haltbarkeit aus, sonst käme das alte Bild zurück.
+const photoCache = new Map(), photoFresh = new Set();
 const fetchPhoto = (id, img) => {
-  if (!photoCache.has(id)) photoCache.set(id, api("photo/" + id).then(r => r.text()).catch(e => { photoCache.delete(id); throw e; }));
+  if (!photoCache.has(id)) {
+    const init = photoFresh.delete(id) ? { cache: "reload" } : {};
+    photoCache.set(id, api("photo/" + id, "GET", undefined, 0, init).then(r => r.text()).catch(e => { photoCache.delete(id); throw e; }));
+  }
   photoCache.get(id).then(src => { img.src = src; }, () => img.remove());
 };
 const photoWatch = "IntersectionObserver" in window

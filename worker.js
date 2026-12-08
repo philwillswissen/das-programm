@@ -1,6 +1,6 @@
-import { sendPush, b64u } from "./push.js";
+import { sendPush } from "./push.js";
 import { localParts, slotFor, favourites, buildMessage, entryMessage, geocode, forecast, behindHint, kudosMessage, commentMessage } from "./nudge.js";
-import { settle } from "./stats.js";
+import { settle, weekOf } from "./stats.js";
 import * as icu from "./icu.js";
 import { report } from "./report.js";
 import { migrate } from "./migrate.js";
@@ -63,6 +63,8 @@ function serveAsset(path, req) {
 
 const DEFAULTS = { required: 2, fine: 20, currency: "€", start: "", sickMax: 2, nudges: 1, place: "Nürnberg", tz: "Europe/Berlin", bonus: 0, bonusCost: 3, bonusSince: "", creditSteps: [1, 0.5, 0.3], creditMax: 9 };
 const KINDS = ["workout", "sick"];
+const INSERT_ENTRY =
+  "INSERT INTO entries(member_id,date,kind,units,sport,note,meta,photo,created,group_id) VALUES(?,?,?,?,?,?,?,?,?,?)";
 const MAX_PHOTO = 700000;
 // Kürzere Einheiten werden beim automatischen Import übergangen.
 const IMPORT_MIN_MINUTES = 20;
@@ -74,6 +76,15 @@ const json = (data, status = 200) =>
   });
 
 const today = () => new Date().toISOString().slice(0, 10);
+// Der heutige Tag in der Zeitzone der Gruppe. Mit today() (UTC) begann die
+// neue Woche in Deutschland erst montags um 1 bzw. 2 Uhr - bis dahin zeigte
+// die App am Montag noch die alte Woche als laufend an.
+const localToday = (tz) => {
+  try { return localParts(new Date(), tz || DEFAULTS.tz).date; } catch { return today(); }
+};
+const validTz = (tz) => {
+  try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch { return false; }
+};
 const isDate = (s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
 const clean = (s, max) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
@@ -103,20 +114,12 @@ async function loadSettings(db) {
   return out;
 }
 
-// Montag der Woche (UTC-stabil)
-function weekOf(dateStr) {
-  const d = new Date(dateStr + "T12:00:00Z");
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-  return d.toISOString().slice(0, 10);
-}
-
 // Wie weit jemand diese Woche ist - fuer den dezenten Zusatz in fremden Meldungen.
 async function weekStanding(db) {
-  const week = weekOf(today());
-  const [settings, rows] = await Promise.all([
-    loadSettings(db),
-    db.prepare("SELECT member_id,kind,units FROM entries WHERE date >= ?").bind(week).all().then((r) => r.results),
-  ]);
+  const settings = await loadSettings(db);
+  const here = localParts(new Date(), settings.tz);
+  const week = weekOf(here.date);
+  const rows = (await db.prepare("SELECT member_id,kind,units FROM entries WHERE date >= ?").bind(week).all()).results;
   const required = Number(settings.required) || 2;
   const sickMax = settings.sickMax ?? required;
   const per = new Map();
@@ -126,7 +129,15 @@ async function weekStanding(db) {
     per.set(e.member_id, cur);
   }
   const credit = (id) => { const c = per.get(id) || { done: 0, sick: 0 }; return c.done + Math.min(c.sick, sickMax); };
-  return { required, credit };
+  return { required, credit, dow: (here.dow + 6) % 7 };   // dow: 0 = Montag
+}
+
+// Ein Push an ein Gerät. Meldet der Push-Dienst das Abo als erloschen
+// (404/410), fliegt es raus. Liefert den Status zurück.
+async function deliver(env, db, sub, payload) {
+  const status = await sendPush(env, sub, payload);
+  if (status === 404 || status === 410) await db.prepare("DELETE FROM subs WHERE device=?").bind(sub.device).run();
+  return status;
 }
 
 async function notify(env, db, entry, who, fromDevice) {
@@ -141,8 +152,7 @@ async function notify(env, db, entry, who, fromDevice) {
   let missing = () => 0;
   if (entry.kind !== "sick") {
     try {
-      const { required, credit } = await weekStanding(db);
-      const dow = (new Date().getUTCDay() + 6) % 7; // 0 = Montag
+      const { required, credit, dow } = await weekStanding(db);
       missing = (memberId) =>
         behindHint({ dow, required, credit: credit(memberId), recipientId: memberId, authorId: entry.member_id })
           ? Math.max(0, required - credit(memberId))
@@ -153,7 +163,7 @@ async function notify(env, db, entry, who, fromDevice) {
   await Promise.all(
     results.map(async (s) => {
       try {
-        const status = await sendPush(env, s, {
+        await deliver(env, db, s, {
           title: "Das Programm",
           body: entryMessage({
             who,
@@ -170,9 +180,6 @@ async function notify(env, db, entry, who, fromDevice) {
           tag: "entry-" + entry.id,
           url: "/#feed",
         });
-        if (status === 404 || status === 410) {
-          await db.prepare("DELETE FROM subs WHERE device=?").bind(s.device).run();
-        }
       } catch (e) {
         console.log("push failed", s.device, String(e));
       }
@@ -213,10 +220,8 @@ async function pushTo(env, db, memberIds, fromDevice, payload) {
     .prepare(`SELECT * FROM subs WHERE device != ? AND member_id IN (${memberIds.map(() => "?").join(",")})`)
     .bind(fromDevice || "", ...memberIds).all();
   await Promise.all(results.map(async (s) => {
-    try {
-      const status = await sendPush(env, s, payload(s.member_id));
-      if (status === 404 || status === 410) await db.prepare("DELETE FROM subs WHERE device=?").bind(s.device).run();
-    } catch (e) { console.log("push failed", s.device, String(e)); }
+    try { await deliver(env, db, s, payload(s.member_id)); }
+    catch (e) { console.log("push failed", s.device, String(e)); }
   }));
   return results.length;
 }
@@ -228,15 +233,14 @@ async function notifyPlan(env, db, plan, proposer, fromDevice) {
   const when = plan.time ? `${plan.dateText} um ${plan.time}` : plan.dateText;
   const body = `${proposer} schlägt ${plan.sport || "eine Einheit"} vor – ${when}. Wer ist dabei?`;
   await Promise.all(results.map(async (s) => {
-    try {
-      const status = await sendPush(env, s, { title: "Das Programm", body, tag: "plan-" + plan.id, url: "/#feed" });
-      if (status === 404 || status === 410) await db.prepare("DELETE FROM subs WHERE device=?").bind(s.device).run();
-    } catch (e) { console.log("push failed", s.device, String(e)); }
+    try { await deliver(env, db, s, { title: "Das Programm", body, tag: "plan-" + plan.id, url: "/#feed" }); }
+    catch (e) { console.log("push failed", s.device, String(e)); }
   }));
 }
 
 export default {
-  // Stuendlich; wer dran ist, entscheidet runNudges anhand der lokalen Zeit.
+  // Alle zwei Minuten (wrangler.toml): Import, dann Anstupser - wer dran ist,
+  // entscheidet runNudges anhand der lokalen Zeit und der Tabelle `nudges`.
   async scheduled(event, env, ctx) {
     if (!env.DB) return;
     const when = new Date(event.scheduledTime || Date.now());
@@ -309,7 +313,7 @@ export default {
           expenses,
           plans: plans.map((p) => ({ ...p, joined: joins.filter((j) => j.plan_id === p.id).map((j) => j.member_id) })),
           events,
-          stats: settle({ members, entries, expenses, settings, today: today() }),
+          stats: settle({ members, entries, expenses, settings, today: localToday(settings.tz) }),
           links,
           kudos,
           comments,
@@ -362,20 +366,13 @@ export default {
         const groupId = withIds.length ? crypto.randomUUID() : null;
         const stamp = new Date().toISOString();
 
-        const res = await db
-          .prepare(
-            "INSERT INTO entries(member_id,date,kind,units,sport,note,meta,photo,created,group_id) VALUES(?,?,?,?,?,?,?,?,?,?)"
-          )
-          .bind(memberId, date, kind, units, sport, note, meta, photo, stamp, groupId)
-          .run();
+        const res = await db.prepare(INSERT_ENTRY)
+          .bind(memberId, date, kind, units, sport, note, meta, photo, stamp, groupId).run();
         const id = res.meta?.last_row_id;
 
         if (withIds.length) {
           await db.batch(withIds.map((m) =>
-            db.prepare(
-              "INSERT INTO entries(member_id,date,kind,units,sport,note,meta,photo,created,group_id) VALUES(?,?,?,?,?,?,?,?,?,?)"
-            ).bind(m.id, date, kind, units, sport, note, meta, null, stamp, groupId)
-          ));
+            db.prepare(INSERT_ENTRY).bind(m.id, date, kind, units, sport, note, meta, null, stamp, groupId)));
         }
 
         const names = [member.name, ...withIds.map((m) => m.name)];
@@ -397,20 +394,16 @@ export default {
       if ((m = path.match(/^\/api\/(entry|member|expense)\/(\d+)$/)) && method === "DELETE") {
         const table = { entry: "entries", member: "members", expense: "expenses" }[m[1]];
         if (m[1] === "entry") {
-          const row = await db.prepare("SELECT group_id FROM entries WHERE id=?").bind(m[2]).first();
-          // Kudos und Kommentare gehen mit dem Beitrag
-          const post = row ? await postOf(db, m[2]) : null;
+          // Der ganze Beitrag geht, bei einer gemeinsamen Einheit also alle
+          // Eintraege der Runde - und mit ihm Kudos und Kommentare.
+          const post = await postOf(db, m[2]);
           if (post) {
             const marks = post.ids.map(() => "?").join(",");
-            await db.batch([
-              db.prepare(`DELETE FROM kudos WHERE entry_id IN (${marks})`).bind(...post.ids),
-              db.prepare(`DELETE FROM comments WHERE entry_id IN (${marks})`).bind(...post.ids),
-            ]);
+            await db.batch(["kudos", "comments"].map((t) =>
+              db.prepare(`DELETE FROM ${t} WHERE entry_id IN (${marks})`).bind(...post.ids))
+              .concat(db.prepare(`DELETE FROM entries WHERE id IN (${marks})`).bind(...post.ids)));
           }
-          if (row?.group_id) {
-            await db.prepare("DELETE FROM entries WHERE group_id=?").bind(row.group_id).run();
-            return json({ ok: true });
-          }
+          return json({ ok: true });
         }
         await db.prepare(`DELETE FROM ${table} WHERE id=?`).bind(m[2]).run();
         if (m[1] === "member") {
@@ -461,7 +454,6 @@ export default {
         return json({ ok: true });
       }
 
-      // --- Ausgaben ---
       // Standort des Geräts - grob reicht, er dient nur dem Wetterhinweis.
       if ((m = path.match(/^\/api\/member\/(\d+)\/geo$/)) && method === "POST") {
         const lat = Number(body.lat), lon = Number(body.lon);
@@ -496,12 +488,12 @@ export default {
         const photo = typeof body.photo === "string" && body.photo.startsWith("data:image/") ? body.photo : null;
         if (!photo && body.photo !== null) return json({ error: "Kein Bild." }, 400);
         if (photo && photo.length > MAX_PHOTO) return json({ error: "Foto zu groß." }, 413);
-        const row = await db.prepare("SELECT id,group_id FROM entries WHERE id=?").bind(m[1]).first();
-        if (!row) return json({ error: "Eintrag unbekannt." }, 404);
-        await db.prepare("UPDATE entries SET photo=? WHERE id=?").bind(photo, row.id).run();
+        const res = await db.prepare("UPDATE entries SET photo=? WHERE id=?").bind(photo, m[1]).run();
+        if (!res.meta?.changes) return json({ error: "Eintrag unbekannt." }, 404);
         return json({ ok: true });
       }
 
+      // --- Ausgaben ---
       if (path === "/api/expense" && method === "POST") {
         const amount = Number(body.amount);
         if (!isFinite(amount) || amount === 0) return json({ error: "Betrag fehlt." }, 400);
@@ -524,7 +516,7 @@ export default {
           let v = body[key];
           if (key === "currency") v = clean(v, 4) || "€";
           else if (key === "place") v = clean(v, 60);
-          else if (key === "tz") { v = clean(v, 40); if (!v) continue; }
+          else if (key === "tz") { v = clean(v, 40); if (!v || !validTz(v)) continue; }
           else if (key === "nudges" || key === "bonus") v = v ? 1 : 0;
           else if (key === "creditSteps") {
             // Was die erste, zweite, dritte ... Einheit über dem Ziel bringt.
@@ -599,15 +591,13 @@ export default {
         const sub = await db.prepare("SELECT * FROM subs WHERE device=?").bind(clean(body.device, 64)).first();
         if (!sub) return json({ error: "Dieses Gerät ist nicht angemeldet." }, 404);
         if (!env.VAPID_PUBLIC) return json({ error: "Keine VAPID-Keys hinterlegt." }, 500);
-        const status = await sendPush(env, sub, {
+        const status = await deliver(env, db, sub, {
           title: "Das Programm",
           body: "Push funktioniert auf diesem Gerät. 🏃",
           tag: "test",
         });
-        if (status === 404 || status === 410) {
-          await db.prepare("DELETE FROM subs WHERE device=?").bind(sub.device).run();
+        if (status === 404 || status === 410)
           return json({ error: "Subscription abgelaufen – bitte neu aktivieren." }, 410);
-        }
         return json({ ok: status < 300, status });
       }
 
@@ -726,7 +716,7 @@ export default {
           all("SELECT id,name,joined FROM members ORDER BY id"),
           all("SELECT member_id,date,kind,units,sport,meta,group_id FROM entries"),
         ]);
-        return json(report({ members, entries, settings, today: today() }));
+        return json(report({ members, entries, settings, today: localToday(settings.tz) }));
       }
 
       /* ---------- Automatischer Import ---------- */
@@ -802,8 +792,6 @@ async function syncMember(env, db, memberId, ctx) {
   const member = await db.prepare("SELECT id,name FROM members WHERE id=?").bind(memberId).first();
   if (!member) return [];
 
-  const minimum = IMPORT_MIN_MINUTES;
-
   // Beim ersten Mal zwei Wochen zurueck, danach reicht ein Tag Ueberlappung.
   const days = link.last_check ? 2 : 14;
   const oldest = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
@@ -821,7 +809,7 @@ async function syncMember(env, db, memberId, ctx) {
   const added = [];
   for (const act of list) {
     const m = icu.mapActivity(act);
-    if (!isDate(m.date) || m.minutes < minimum) continue;
+    if (!isDate(m.date) || m.minutes < IMPORT_MIN_MINUTES) continue;
 
     const res = await db
       .prepare("INSERT OR IGNORE INTO entries(member_id,date,kind,units,sport,note,meta,photo,created,ext_id) VALUES(?,?,?,1,?,?,?,NULL,?,?)")
@@ -914,41 +902,14 @@ export async function bonusReport(env, db, now, { dry = false } = {}) {
       .bind(member.id, here.date, "bonus", text, new Date().toISOString()).run();
 
     for (const sub of subs.filter((x) => x.member_id === member.id)) {
-      try {
-        const status = await sendPush(env, sub, { title: "Das Programm", body: text, tag: "bonus-" + week, url: "/#feed" });
-        if (status === 404 || status === 410) await db.prepare("DELETE FROM subs WHERE device=?").bind(sub.device).run();
-      } catch (e) { console.log("Guthaben-Meldung fehlgeschlagen", String(e)); }
+      try { await deliver(env, db, sub, { title: "Das Programm", body: text, tag: "bonus-" + week, url: "/#feed" }); }
+      catch (e) { console.log("Guthaben-Meldung fehlgeschlagen", String(e)); }
     }
   }
   return out;
 }
 
 /* ---------- Motivationsnachrichten ---------- */
-
-const creditOf = (entries, memberId, week, sickMax) => {
-  let done = 0, sickUnits = 0;
-  for (const e of entries) {
-    if (e.member_id !== memberId || weekOf(e.date) !== week) continue;
-    if (e.kind === "sick") sickUnits += e.units || 1;
-    else done++;
-  }
-  return { done, credit: done + Math.min(sickUnits, sickMax) };
-};
-
-const streakOf = (entries, member, week, required, sickMax, start) => {
-  const from = weekOf(member.joined && member.joined > start ? member.joined : start);
-  let streak = 0;
-  for (let w = week, i = 0; w >= from && i < 520; i++) {
-    const prev = new Date(w + "T12:00:00Z");
-    prev.setUTCDate(prev.getUTCDate() - 7);
-    const pw = prev.toISOString().slice(0, 10);
-    if (w === week) { if (creditOf(entries, member.id, w, sickMax).credit >= required) streak++; }
-    else if (creditOf(entries, member.id, w, sickMax).credit >= required) streak++;
-    else break;
-    w = pw;
-  }
-  return streak;
-};
 
 // Was jetzt gerade anstünde. `dry` liefert es zurück, ohne zu senden.
 export async function runNudges(env, db, now, { dry = false, force = null } = {}) {
@@ -961,21 +922,19 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
   const here = localParts(now, tz);
   const week = weekOf(here.date);
   const required = Number(settings.required) || 2;
-  const sickMax = settings.sickMax ?? required;
 
+  // Alle Eintraege, nicht nur die letzten Monate: Serie und Guthaben haengen
+  // an der ganzen Geschichte und muessen genau das ergeben, was die App zeigt.
   const [members, entries, subs] = await Promise.all([
     db.prepare("SELECT id,name,joined,lat,lon FROM members").all().then((r) => r.results),
-    db.prepare("SELECT member_id,date,kind,units,sport FROM entries WHERE date >= ?")
-      .bind(new Date(Date.parse(here.date) - 130 * 864e5).toISOString().slice(0, 10))
-      .all().then((r) => r.results),
+    db.prepare("SELECT member_id,date,kind,units,sport FROM entries").all().then((r) => r.results),
     db.prepare("SELECT * FROM subs WHERE member_id IS NOT NULL").all().then((r) => r.results),
   ]);
   if (!members.length) return out;
 
   const daysLeft = 7 - ((here.dow + 6) % 7);
-  const standings = new Map(members.map((m) => [m.id, creditOf(entries, m.id, week, sickMax)]));
-  const finished = members.filter((m) => standings.get(m.id).credit >= required);
   const ledger = settle({ members, entries, settings, today: here.date });
+  const finished = members.filter((m) => ledger[m.id].week.credit >= required);
 
   // Wetter: der Standort der Person, sonst der in den Einstellungen hinterlegte Ort.
   const geoCache = new Map();
@@ -997,7 +956,8 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
     const devices = subs.filter((x) => x.member_id === member.id);
     if (!devices.length && !dry) continue;
 
-    const { credit } = standings.get(member.id);
+    const book = ledger[member.id];
+    const credit = book.week.credit;
     if (credit >= required) continue;
 
     // Mo-Do: wer noch bei null steht, bekommt den Anstoss Mi/Do ("start").
@@ -1031,7 +991,7 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
         required,
         fine: settings.fine,
         currency: settings.currency,
-        streak: streakOf(entries, member, week, required, sickMax, settings.start),
+        streak: book.streak,
         aheadOf: ahead.length ? ahead[0].name : null,
       },
       favourites(entries, member.id, here.date),
@@ -1039,8 +999,7 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
       (member.id * 2654435761 + Number(week.replace(/-/g, ""))) >>> 0
     );
 
-    const book = ledger[member.id];
-    if (settings.bonus && book?.week?.canRescue) {
+    if (settings.bonus && book.week.canRescue) {
       msg.body += ` Oder ${book.rescueCost} deiner ${book.credits} Guthaben springen ein.`;
     }
 
@@ -1049,9 +1008,7 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
 
     for (const sub of devices) {
       try {
-        const status = await sendPush(env, sub, msg);
-        if (status === 404 || status === 410)
-          await db.prepare("DELETE FROM subs WHERE device=?").bind(sub.device).run();
+        const status = await deliver(env, db, sub, msg);
         // Sonst sieht man nicht, ob der Push-Dienst (FCM, Apple) abgelehnt hat.
         if (status < 200 || status >= 300)
           console.log("Nudge abgelehnt", member.name, new URL(sub.endpoint).host, status);
@@ -1061,4 +1018,3 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
   return out;
 }
 
-export { weekOf, b64u };

@@ -46,6 +46,15 @@ ok((await state()).settings.required === 21, "unsinnige Werte werden begrenzt");
 await call("settings", "POST", { required: 2 });
 ok((await call("settings", "POST", { start: "quatsch" })).status === 200, "ungültiges Datum stürzt nicht ab");
 await call("settings", "POST", { start: "2026-01-05" });
+await call("settings", "POST", { tz: "Quatsch/Nirgendwo" });
+ok((await state()).settings.tz === "Europe/Berlin", "unbekannte Zeitzone wird nicht gespeichert");
+// Die laufende Woche richtet sich nach der Zeitzone der Gruppe, nicht nach UTC.
+// Kiritimati liegt UTC+14 - dort ist es meist schon der naechste Tag.
+const localDay = (tz) => new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+const mondayOf = (d) => { const x = new Date(d + "T12:00:00Z"); x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7)); return x.toISOString().slice(0, 10); };
+await call("settings", "POST", { tz: "Pacific/Kiritimati" });
+ok((await call("report")).data.weeks.at(-1) === mondayOf(localDay("Pacific/Kiritimati")), "laufende Woche in der Zeitzone der Gruppe");
+await call("settings", "POST", { tz: "Europe/Berlin" });
 
 console.log("\n== Einträge ==");
 const today = new Date().toISOString().slice(0, 10);
