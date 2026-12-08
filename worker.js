@@ -236,7 +236,8 @@ async function notifyPlan(env, db, plan, proposer, fromDevice) {
 }
 
 export default {
-  // Stuendlich; wer dran ist, entscheidet runNudges anhand der lokalen Zeit.
+  // Alle zwei Minuten (wrangler.toml): Import, dann Anstupser - wer dran ist,
+  // entscheidet runNudges anhand der lokalen Zeit und der Tabelle `nudges`.
   async scheduled(event, env, ctx) {
     if (!env.DB) return;
     const when = new Date(event.scheduledTime || Date.now());
@@ -461,7 +462,6 @@ export default {
         return json({ ok: true });
       }
 
-      // --- Ausgaben ---
       // Standort des Geräts - grob reicht, er dient nur dem Wetterhinweis.
       if ((m = path.match(/^\/api\/member\/(\d+)\/geo$/)) && method === "POST") {
         const lat = Number(body.lat), lon = Number(body.lon);
@@ -496,12 +496,12 @@ export default {
         const photo = typeof body.photo === "string" && body.photo.startsWith("data:image/") ? body.photo : null;
         if (!photo && body.photo !== null) return json({ error: "Kein Bild." }, 400);
         if (photo && photo.length > MAX_PHOTO) return json({ error: "Foto zu groß." }, 413);
-        const row = await db.prepare("SELECT id,group_id FROM entries WHERE id=?").bind(m[1]).first();
-        if (!row) return json({ error: "Eintrag unbekannt." }, 404);
-        await db.prepare("UPDATE entries SET photo=? WHERE id=?").bind(photo, row.id).run();
+        const res = await db.prepare("UPDATE entries SET photo=? WHERE id=?").bind(photo, m[1]).run();
+        if (!res.meta?.changes) return json({ error: "Eintrag unbekannt." }, 404);
         return json({ ok: true });
       }
 
+      // --- Ausgaben ---
       if (path === "/api/expense" && method === "POST") {
         const amount = Number(body.amount);
         if (!isFinite(amount) || amount === 0) return json({ error: "Betrag fehlt." }, 400);
@@ -802,8 +802,6 @@ async function syncMember(env, db, memberId, ctx) {
   const member = await db.prepare("SELECT id,name FROM members WHERE id=?").bind(memberId).first();
   if (!member) return [];
 
-  const minimum = IMPORT_MIN_MINUTES;
-
   // Beim ersten Mal zwei Wochen zurueck, danach reicht ein Tag Ueberlappung.
   const days = link.last_check ? 2 : 14;
   const oldest = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
@@ -821,7 +819,7 @@ async function syncMember(env, db, memberId, ctx) {
   const added = [];
   for (const act of list) {
     const m = icu.mapActivity(act);
-    if (!isDate(m.date) || m.minutes < minimum) continue;
+    if (!isDate(m.date) || m.minutes < IMPORT_MIN_MINUTES) continue;
 
     const res = await db
       .prepare("INSERT OR IGNORE INTO entries(member_id,date,kind,units,sport,note,meta,photo,created,ext_id) VALUES(?,?,?,1,?,?,?,NULL,?,?)")

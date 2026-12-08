@@ -50,12 +50,6 @@ export function localParts(date, tz) {
   };
 }
 
-export function weekOf(dateStr) {
-  const d = new Date(dateStr + "T12:00:00Z");
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-  return d.toISOString().slice(0, 10);
-}
-
 // Wann genau jemand seinen Schubs bekommt: variiert pro Person und Woche.
 export function slotFor(memberId, week, kind) {
   const h = hash(memberId + "|" + week + "|" + kind);
@@ -130,7 +124,7 @@ export function favourites(entries, memberId, today) {
   return [...score.entries()].sort((a, b) => b[1] - a[1]).map(([s]) => s);
 }
 
-function suggestion(favs, weather, tzDow, seed) {
+function suggestion(favs, weather, seed) {
   const today = weather?.[0];
   const indoorFavs = favs.filter((s) => INDOOR.has(s));
   const outdoorFavs = favs.filter((s) => OUTDOOR.has(s));
@@ -317,7 +311,7 @@ export function entryMessage({ who, kind, sport, note, meta, crew = 1, yours = f
 
 export function buildMessage(kind, ctx, favs, weather, seed) {
   const head = opener(kind, ctx, seed);
-  const tail = suggestion(favs, weather, ctx.dow, seed >>> 5);
+  const tail = suggestion(favs, weather, seed >>> 5);
   return { title: "Das Programm", body: `${head} ${tail}`, tag: "nudge-" + ctx.week + "-" + kind, url: "/#feed" };
 }
 

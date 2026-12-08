@@ -27,7 +27,7 @@ gemeinsame Kasse. Von dem Geld gibt es dann Grillen, Ausflüge oder was sonst an
   Werte der Einheit und feiert gemeinsame Runden; wer selbst dabei war, bekommt
   stattdessen die Bestätigung. Pro Gerät an- und abschaltbar, mit Testbenachrichtigung. Wer selbst noch
   hinterherhinkt, bekommt ab Wochenmitte einen kurzen Zusatz angehängt.
-- **Anstupser** – Ein stündlicher Cron-Trigger prüft, wer zurückliegt. Mitte der Woche
+- **Anstupser** – Ein Cron-Trigger prüft alle zwei Minuten, wer zurückliegt. Mitte der Woche
   (mal Mittwoch, mal Donnerstag), zum Wochenende (Freitag oder Samstag) und am Sonntag
   als letzte Chance. Der Text richtet sich nach Serie, Lieblingssportarten, Gruppenlage
   und nach dem Wetter von Open-Meteo. Ohne freigegebenen Standort rechnet die App
@@ -45,10 +45,10 @@ gemeinsame Kasse. Von dem Geld gibt es dann Grillen, Ausflüge oder was sonst an
   als Eintrag im Feed. Ein i neben der Anzeige erklärt die Regeln.
 - **Automatisch eintragen** – Jede Person hinterlegt einmal ihre Athleten-ID und
   ihren API-Schlüssel von [intervals.icu](https://intervals.icu) (kostenlos). Der
-  stündliche Cron-Lauf holt neue Einheiten ab 20 Minuten ab und trägt sie ein, samt Distanz, Dauer,
+  Cron-Lauf holt alle zwei Minuten neue Einheiten ab 20 Minuten ab und trägt sie ein, samt Distanz, Dauer,
   Tempo, Anstieg, Puls und Kalorien. intervals.icu sammelt die Einheiten selbst aus
   Strava, Garmin, Wahoo, Polar und Suunto – damit braucht es bei keinem dieser Dienste
-  ein Entwicklerkonto. Einheiten unter einer einstellbaren Mindestdauer werden
+  ein Entwicklerkonto. Einheiten unter 20 Minuten werden
   übergangen, Doppelte verhindert ein eindeutiger Index.
 - **Zahlen** – Eigene Seite mit Auswertungen, umschaltbar zwischen *Ich* und *Team*:
   Einheiten, Stunden, Kilometer und Höhenmeter als Kennzahlen, Einheiten je Woche

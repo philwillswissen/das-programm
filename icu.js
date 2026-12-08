@@ -6,7 +6,7 @@
 //
 // Jede Person hinterlegt einmal ihre Athleten-ID und ihren API-Schlüssel
 // (intervals.icu → Settings → Developer Settings). Danach schaut der
-// stündliche Cron-Lauf nach neuen Einheiten.
+// Cron-Lauf alle zwei Minuten nach neuen Einheiten.
 //
 // Schnittstelle laut https://intervals.icu/api/v1/docs:
 //   Basic-Auth, Benutzer "API_KEY", Passwort = der Schlüssel
