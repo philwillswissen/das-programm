@@ -1,6 +1,6 @@
-import { sendPush, b64u } from "./push.js";
+import { sendPush } from "./push.js";
 import { localParts, slotFor, favourites, buildMessage, entryMessage, geocode, forecast, behindHint, kudosMessage, commentMessage } from "./nudge.js";
-import { settle } from "./stats.js";
+import { settle, weekOf } from "./stats.js";
 import * as icu from "./icu.js";
 import { report } from "./report.js";
 import { migrate } from "./migrate.js";
@@ -103,13 +103,6 @@ async function loadSettings(db) {
   // Wochen, Einheiten und Guthaben fielen aus der Abrechnung.
   if (!isDate(out.start)) out.start = await firstDay(db);
   return out;
-}
-
-// Montag der Woche (UTC-stabil)
-function weekOf(dateStr) {
-  const d = new Date(dateStr + "T12:00:00Z");
-  d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
-  return d.toISOString().slice(0, 10);
 }
 
 // Wie weit jemand diese Woche ist - fuer den dezenten Zusatz in fremden Meldungen.
@@ -911,31 +904,6 @@ export async function bonusReport(env, db, now, { dry = false } = {}) {
 
 /* ---------- Motivationsnachrichten ---------- */
 
-const creditOf = (entries, memberId, week, sickMax) => {
-  let done = 0, sickUnits = 0;
-  for (const e of entries) {
-    if (e.member_id !== memberId || weekOf(e.date) !== week) continue;
-    if (e.kind === "sick") sickUnits += e.units || 1;
-    else done++;
-  }
-  return { done, credit: done + Math.min(sickUnits, sickMax) };
-};
-
-const streakOf = (entries, member, week, required, sickMax, start) => {
-  const from = weekOf(member.joined && member.joined > start ? member.joined : start);
-  let streak = 0;
-  for (let w = week, i = 0; w >= from && i < 520; i++) {
-    const prev = new Date(w + "T12:00:00Z");
-    prev.setUTCDate(prev.getUTCDate() - 7);
-    const pw = prev.toISOString().slice(0, 10);
-    if (w === week) { if (creditOf(entries, member.id, w, sickMax).credit >= required) streak++; }
-    else if (creditOf(entries, member.id, w, sickMax).credit >= required) streak++;
-    else break;
-    w = pw;
-  }
-  return streak;
-};
-
 // Was jetzt gerade anstünde. `dry` liefert es zurück, ohne zu senden.
 export async function runNudges(env, db, now, { dry = false, force = null } = {}) {
   const out = [];
@@ -947,21 +915,19 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
   const here = localParts(now, tz);
   const week = weekOf(here.date);
   const required = Number(settings.required) || 2;
-  const sickMax = settings.sickMax ?? required;
 
+  // Alle Eintraege, nicht nur die letzten Monate: Serie und Guthaben haengen
+  // an der ganzen Geschichte und muessen genau das ergeben, was die App zeigt.
   const [members, entries, subs] = await Promise.all([
     db.prepare("SELECT id,name,joined,lat,lon FROM members").all().then((r) => r.results),
-    db.prepare("SELECT member_id,date,kind,units,sport FROM entries WHERE date >= ?")
-      .bind(new Date(Date.parse(here.date) - 130 * 864e5).toISOString().slice(0, 10))
-      .all().then((r) => r.results),
+    db.prepare("SELECT member_id,date,kind,units,sport FROM entries").all().then((r) => r.results),
     db.prepare("SELECT * FROM subs WHERE member_id IS NOT NULL").all().then((r) => r.results),
   ]);
   if (!members.length) return out;
 
   const daysLeft = 7 - ((here.dow + 6) % 7);
-  const standings = new Map(members.map((m) => [m.id, creditOf(entries, m.id, week, sickMax)]));
-  const finished = members.filter((m) => standings.get(m.id).credit >= required);
   const ledger = settle({ members, entries, settings, today: here.date });
+  const finished = members.filter((m) => ledger[m.id].week.credit >= required);
 
   // Wetter: der Standort der Person, sonst der in den Einstellungen hinterlegte Ort.
   const geoCache = new Map();
@@ -983,7 +949,8 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
     const devices = subs.filter((x) => x.member_id === member.id);
     if (!devices.length && !dry) continue;
 
-    const { credit } = standings.get(member.id);
+    const book = ledger[member.id];
+    const credit = book.week.credit;
     if (credit >= required) continue;
 
     // Mo-Do: wer noch bei null steht, bekommt den Anstoss Mi/Do ("start").
@@ -1017,7 +984,7 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
         required,
         fine: settings.fine,
         currency: settings.currency,
-        streak: streakOf(entries, member, week, required, sickMax, settings.start),
+        streak: book.streak,
         aheadOf: ahead.length ? ahead[0].name : null,
       },
       favourites(entries, member.id, here.date),
@@ -1025,8 +992,7 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
       (member.id * 2654435761 + Number(week.replace(/-/g, ""))) >>> 0
     );
 
-    const book = ledger[member.id];
-    if (settings.bonus && book?.week?.canRescue) {
+    if (settings.bonus && book.week.canRescue) {
       msg.body += ` Oder ${book.rescueCost} deiner ${book.credits} Guthaben springen ein.`;
     }
 
@@ -1045,4 +1011,3 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
   return out;
 }
 
-export { weekOf, b64u };
