@@ -120,7 +120,32 @@ const today = () => new Date().toISOString().slice(0, 10);
     res.end(JSON.stringify(activities));
   });
   await new Promise((r) => server.listen(8903, "127.0.0.1", r));
-  ok(true, "Testdienst läuft (der Worker spricht in echt mit intervals.icu)");
+  // Der Worker spricht nur mit dem Testdienst, wenn .dev.vars ihn nennt:
+  //   ICU_BASE=http://127.0.0.1:8903/api/v1
+  // Eigene Kennungen je Lauf: gelöschte merkt sich die Datenbank dauerhaft.
+  const run = Date.now();
+  activities = [{ id: "a" + run, type: "Run", name: "Testlauf", start_date_local: today() + "T07:00:00", moving_time: 2400, distance: 7000 }];
+  const linked = await api("link", "POST", { member_id: anna, athlete_id: "i1", api_key: "geheim" });
+  if (linked.status !== 200) {
+    console.log("  – Import übersprungen: ICU_BASE fehlt in .dev.vars (" + (linked.data?.error || linked.status) + ")");
+  } else {
+    ok(lastAuth === "Basic " + Buffer.from("API_KEY:geheim").toString("base64"), "Anmeldung mit API_KEY und Schlüssel");
+    const imported = () => api("state").then((r) => r.data.entries.filter((e) => e.note === "Testlauf"));
+    let found = await imported();
+    ok(found.length === 1 && found[0].sport === "Laufen", "die Einheit wird beim Verbinden übernommen");
+    await api("link/sync", "POST", { member_id: anna });
+    ok((await imported()).length === 1, "ein zweiter Abgleich legt sie nicht doppelt an");
+
+    await api("entry/" + found[0].id, "DELETE");
+    await api("link/sync", "POST", { member_id: anna });
+    ok((await imported()).length === 0, "gelöscht bleibt gelöscht - der Abgleich holt sie nicht zurück");
+
+    activities.push({ id: "b" + run, type: "Ride", name: "Neue Runde", start_date_local: today() + "T17:00:00", moving_time: 3600, distance: 25000 });
+    const r = await api("link/sync", "POST", { member_id: anna });
+    ok(r.data.imported.length === 1 && r.data.imported[0].sport === "Radfahren", "neue Einheiten kommen weiter an");
+    for (const e of (await api("state")).data.entries.filter((e) => e.note === "Neue Runde")) await api("entry/" + e.id, "DELETE");
+    await api("link/remove", "POST", { member_id: anna });
+  }
   server.close();
 
   console.log("\n== Wie schnell eine Einheit ankommt ==");

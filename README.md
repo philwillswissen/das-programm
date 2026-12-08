@@ -49,7 +49,8 @@ gemeinsame Kasse. Von dem Geld gibt es dann Grillen, Ausflüge oder was sonst an
   Tempo, Anstieg, Puls und Kalorien. intervals.icu sammelt die Einheiten selbst aus
   Strava, Garmin, Wahoo, Polar und Suunto – damit braucht es bei keinem dieser Dienste
   ein Entwicklerkonto. Einheiten unter 20 Minuten werden
-  übergangen, Doppelte verhindert ein eindeutiger Index.
+  übergangen, Doppelte verhindert ein eindeutiger Index. Eine gelöschte übernommene
+  Einheit bleibt gelöscht.
 - **Zahlen** – Eigene Seite mit Auswertungen, umschaltbar zwischen *Ich* und *Team*:
   Einheiten, Stunden, Kilometer und Höhenmeter als Kennzahlen, Einheiten je Woche
   mit Ziellinie (im Team nach Personen gestapelt), Sportarten, Lieblingstage, wer
