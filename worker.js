@@ -76,6 +76,15 @@ const json = (data, status = 200) =>
   });
 
 const today = () => new Date().toISOString().slice(0, 10);
+// Der heutige Tag in der Zeitzone der Gruppe. Mit today() (UTC) begann die
+// neue Woche in Deutschland erst montags um 1 bzw. 2 Uhr - bis dahin zeigte
+// die App am Montag noch die alte Woche als laufend an.
+const localToday = (tz) => {
+  try { return localParts(new Date(), tz || DEFAULTS.tz).date; } catch { return today(); }
+};
+const validTz = (tz) => {
+  try { new Intl.DateTimeFormat("en", { timeZone: tz }); return true; } catch { return false; }
+};
 const isDate = (s) => typeof s === "string" && /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
 const clean = (s, max) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
@@ -107,11 +116,10 @@ async function loadSettings(db) {
 
 // Wie weit jemand diese Woche ist - fuer den dezenten Zusatz in fremden Meldungen.
 async function weekStanding(db) {
-  const week = weekOf(today());
-  const [settings, rows] = await Promise.all([
-    loadSettings(db),
-    db.prepare("SELECT member_id,kind,units FROM entries WHERE date >= ?").bind(week).all().then((r) => r.results),
-  ]);
+  const settings = await loadSettings(db);
+  const here = localParts(new Date(), settings.tz);
+  const week = weekOf(here.date);
+  const rows = (await db.prepare("SELECT member_id,kind,units FROM entries WHERE date >= ?").bind(week).all()).results;
   const required = Number(settings.required) || 2;
   const sickMax = settings.sickMax ?? required;
   const per = new Map();
@@ -121,7 +129,7 @@ async function weekStanding(db) {
     per.set(e.member_id, cur);
   }
   const credit = (id) => { const c = per.get(id) || { done: 0, sick: 0 }; return c.done + Math.min(c.sick, sickMax); };
-  return { required, credit };
+  return { required, credit, dow: (here.dow + 6) % 7 };   // dow: 0 = Montag
 }
 
 // Ein Push an ein Gerät. Meldet der Push-Dienst das Abo als erloschen
@@ -144,8 +152,7 @@ async function notify(env, db, entry, who, fromDevice) {
   let missing = () => 0;
   if (entry.kind !== "sick") {
     try {
-      const { required, credit } = await weekStanding(db);
-      const dow = (new Date().getUTCDay() + 6) % 7; // 0 = Montag
+      const { required, credit, dow } = await weekStanding(db);
       missing = (memberId) =>
         behindHint({ dow, required, credit: credit(memberId), recipientId: memberId, authorId: entry.member_id })
           ? Math.max(0, required - credit(memberId))
@@ -306,7 +313,7 @@ export default {
           expenses,
           plans: plans.map((p) => ({ ...p, joined: joins.filter((j) => j.plan_id === p.id).map((j) => j.member_id) })),
           events,
-          stats: settle({ members, entries, expenses, settings, today: today() }),
+          stats: settle({ members, entries, expenses, settings, today: localToday(settings.tz) }),
           links,
           kudos,
           comments,
@@ -509,7 +516,7 @@ export default {
           let v = body[key];
           if (key === "currency") v = clean(v, 4) || "€";
           else if (key === "place") v = clean(v, 60);
-          else if (key === "tz") { v = clean(v, 40); if (!v) continue; }
+          else if (key === "tz") { v = clean(v, 40); if (!v || !validTz(v)) continue; }
           else if (key === "nudges" || key === "bonus") v = v ? 1 : 0;
           else if (key === "creditSteps") {
             // Was die erste, zweite, dritte ... Einheit über dem Ziel bringt.
@@ -709,7 +716,7 @@ export default {
           all("SELECT id,name,joined FROM members ORDER BY id"),
           all("SELECT member_id,date,kind,units,sport,meta,group_id FROM entries"),
         ]);
-        return json(report({ members, entries, settings, today: today() }));
+        return json(report({ members, entries, settings, today: localToday(settings.tz) }));
       }
 
       /* ---------- Automatischer Import ---------- */
