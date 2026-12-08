@@ -63,6 +63,8 @@ function serveAsset(path, req) {
 
 const DEFAULTS = { required: 2, fine: 20, currency: "€", start: "", sickMax: 2, nudges: 1, place: "Nürnberg", tz: "Europe/Berlin", bonus: 0, bonusCost: 3, bonusSince: "", creditSteps: [1, 0.5, 0.3], creditMax: 9 };
 const KINDS = ["workout", "sick"];
+const INSERT_ENTRY =
+  "INSERT INTO entries(member_id,date,kind,units,sport,note,meta,photo,created,group_id) VALUES(?,?,?,?,?,?,?,?,?,?)";
 const MAX_PHOTO = 700000;
 // Kürzere Einheiten werden beim automatischen Import übergangen.
 const IMPORT_MIN_MINUTES = 20;
@@ -129,6 +131,14 @@ async function weekStanding(db) {
   return { required, credit };
 }
 
+// Ein Push an ein Gerät. Meldet der Push-Dienst das Abo als erloschen
+// (404/410), fliegt es raus. Liefert den Status zurück.
+async function deliver(env, db, sub, payload) {
+  const status = await sendPush(env, sub, payload);
+  if (status === 404 || status === 410) await db.prepare("DELETE FROM subs WHERE device=?").bind(sub.device).run();
+  return status;
+}
+
 async function notify(env, db, entry, who, fromDevice) {
   if (!env.VAPID_PUBLIC || !env.VAPID_PRIVATE) return;
   const { results } = await db
@@ -153,7 +163,7 @@ async function notify(env, db, entry, who, fromDevice) {
   await Promise.all(
     results.map(async (s) => {
       try {
-        const status = await sendPush(env, s, {
+        await deliver(env, db, s, {
           title: "Das Programm",
           body: entryMessage({
             who,
@@ -170,9 +180,6 @@ async function notify(env, db, entry, who, fromDevice) {
           tag: "entry-" + entry.id,
           url: "/#feed",
         });
-        if (status === 404 || status === 410) {
-          await db.prepare("DELETE FROM subs WHERE device=?").bind(s.device).run();
-        }
       } catch (e) {
         console.log("push failed", s.device, String(e));
       }
@@ -213,10 +220,8 @@ async function pushTo(env, db, memberIds, fromDevice, payload) {
     .prepare(`SELECT * FROM subs WHERE device != ? AND member_id IN (${memberIds.map(() => "?").join(",")})`)
     .bind(fromDevice || "", ...memberIds).all();
   await Promise.all(results.map(async (s) => {
-    try {
-      const status = await sendPush(env, s, payload(s.member_id));
-      if (status === 404 || status === 410) await db.prepare("DELETE FROM subs WHERE device=?").bind(s.device).run();
-    } catch (e) { console.log("push failed", s.device, String(e)); }
+    try { await deliver(env, db, s, payload(s.member_id)); }
+    catch (e) { console.log("push failed", s.device, String(e)); }
   }));
   return results.length;
 }
@@ -228,10 +233,8 @@ async function notifyPlan(env, db, plan, proposer, fromDevice) {
   const when = plan.time ? `${plan.dateText} um ${plan.time}` : plan.dateText;
   const body = `${proposer} schlägt ${plan.sport || "eine Einheit"} vor – ${when}. Wer ist dabei?`;
   await Promise.all(results.map(async (s) => {
-    try {
-      const status = await sendPush(env, s, { title: "Das Programm", body, tag: "plan-" + plan.id, url: "/#feed" });
-      if (status === 404 || status === 410) await db.prepare("DELETE FROM subs WHERE device=?").bind(s.device).run();
-    } catch (e) { console.log("push failed", s.device, String(e)); }
+    try { await deliver(env, db, s, { title: "Das Programm", body, tag: "plan-" + plan.id, url: "/#feed" }); }
+    catch (e) { console.log("push failed", s.device, String(e)); }
   }));
 }
 
@@ -363,20 +366,13 @@ export default {
         const groupId = withIds.length ? crypto.randomUUID() : null;
         const stamp = new Date().toISOString();
 
-        const res = await db
-          .prepare(
-            "INSERT INTO entries(member_id,date,kind,units,sport,note,meta,photo,created,group_id) VALUES(?,?,?,?,?,?,?,?,?,?)"
-          )
-          .bind(memberId, date, kind, units, sport, note, meta, photo, stamp, groupId)
-          .run();
+        const res = await db.prepare(INSERT_ENTRY)
+          .bind(memberId, date, kind, units, sport, note, meta, photo, stamp, groupId).run();
         const id = res.meta?.last_row_id;
 
         if (withIds.length) {
           await db.batch(withIds.map((m) =>
-            db.prepare(
-              "INSERT INTO entries(member_id,date,kind,units,sport,note,meta,photo,created,group_id) VALUES(?,?,?,?,?,?,?,?,?,?)"
-            ).bind(m.id, date, kind, units, sport, note, meta, null, stamp, groupId)
-          ));
+            db.prepare(INSERT_ENTRY).bind(m.id, date, kind, units, sport, note, meta, null, stamp, groupId)));
         }
 
         const names = [member.name, ...withIds.map((m) => m.name)];
@@ -398,20 +394,16 @@ export default {
       if ((m = path.match(/^\/api\/(entry|member|expense)\/(\d+)$/)) && method === "DELETE") {
         const table = { entry: "entries", member: "members", expense: "expenses" }[m[1]];
         if (m[1] === "entry") {
-          const row = await db.prepare("SELECT group_id FROM entries WHERE id=?").bind(m[2]).first();
-          // Kudos und Kommentare gehen mit dem Beitrag
-          const post = row ? await postOf(db, m[2]) : null;
+          // Der ganze Beitrag geht, bei einer gemeinsamen Einheit also alle
+          // Eintraege der Runde - und mit ihm Kudos und Kommentare.
+          const post = await postOf(db, m[2]);
           if (post) {
             const marks = post.ids.map(() => "?").join(",");
-            await db.batch([
-              db.prepare(`DELETE FROM kudos WHERE entry_id IN (${marks})`).bind(...post.ids),
-              db.prepare(`DELETE FROM comments WHERE entry_id IN (${marks})`).bind(...post.ids),
-            ]);
+            await db.batch(["kudos", "comments"].map((t) =>
+              db.prepare(`DELETE FROM ${t} WHERE entry_id IN (${marks})`).bind(...post.ids))
+              .concat(db.prepare(`DELETE FROM entries WHERE id IN (${marks})`).bind(...post.ids)));
           }
-          if (row?.group_id) {
-            await db.prepare("DELETE FROM entries WHERE group_id=?").bind(row.group_id).run();
-            return json({ ok: true });
-          }
+          return json({ ok: true });
         }
         await db.prepare(`DELETE FROM ${table} WHERE id=?`).bind(m[2]).run();
         if (m[1] === "member") {
@@ -599,15 +591,13 @@ export default {
         const sub = await db.prepare("SELECT * FROM subs WHERE device=?").bind(clean(body.device, 64)).first();
         if (!sub) return json({ error: "Dieses Gerät ist nicht angemeldet." }, 404);
         if (!env.VAPID_PUBLIC) return json({ error: "Keine VAPID-Keys hinterlegt." }, 500);
-        const status = await sendPush(env, sub, {
+        const status = await deliver(env, db, sub, {
           title: "Das Programm",
           body: "Push funktioniert auf diesem Gerät. 🏃",
           tag: "test",
         });
-        if (status === 404 || status === 410) {
-          await db.prepare("DELETE FROM subs WHERE device=?").bind(sub.device).run();
+        if (status === 404 || status === 410)
           return json({ error: "Subscription abgelaufen – bitte neu aktivieren." }, 410);
-        }
         return json({ ok: status < 300, status });
       }
 
@@ -912,10 +902,8 @@ export async function bonusReport(env, db, now, { dry = false } = {}) {
       .bind(member.id, here.date, "bonus", text, new Date().toISOString()).run();
 
     for (const sub of subs.filter((x) => x.member_id === member.id)) {
-      try {
-        const status = await sendPush(env, sub, { title: "Das Programm", body: text, tag: "bonus-" + week, url: "/#feed" });
-        if (status === 404 || status === 410) await db.prepare("DELETE FROM subs WHERE device=?").bind(sub.device).run();
-      } catch (e) { console.log("Guthaben-Meldung fehlgeschlagen", String(e)); }
+      try { await deliver(env, db, sub, { title: "Das Programm", body: text, tag: "bonus-" + week, url: "/#feed" }); }
+      catch (e) { console.log("Guthaben-Meldung fehlgeschlagen", String(e)); }
     }
   }
   return out;
@@ -1047,9 +1035,7 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
 
     for (const sub of devices) {
       try {
-        const status = await sendPush(env, sub, msg);
-        if (status === 404 || status === 410)
-          await db.prepare("DELETE FROM subs WHERE device=?").bind(sub.device).run();
+        const status = await deliver(env, db, sub, msg);
         // Sonst sieht man nicht, ob der Push-Dienst (FCM, Apple) abgelehnt hat.
         if (status < 200 || status >= 300)
           console.log("Nudge abgelehnt", member.name, new URL(sub.endpoint).host, status);
