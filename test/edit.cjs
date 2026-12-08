@@ -122,6 +122,29 @@ const act = async (page, text, label) => {
   ok((await page.textContent('h1')).includes("Neuer Eintrag"), "danach ist das Formular wieder leer für einen neuen Eintrag");
   ok(!!(await page.$("#file")), "und das Dateifeld ist zurück");
 
+  console.log("\n== Foto tauschen ==");
+  // Fotos liegen lange im Browser-Cache. Wer eines tauscht, muss danach das
+  // neue sehen - nicht das alte aus dem Cache.
+  const rot = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  const mitFoto = (await api("entry", "POST", { member_id: anna, date: today(), kind: "workout", sport: "Rudern", photo: rot, device: "x" })).data.id;
+  await page.evaluate(() => load());
+  await page.click('nav a[href="#feed"]');
+  const img = `img[data-photo="${mitFoto}"]`;
+  await page.waitForFunction((sel) => document.querySelector(sel)?.src.startsWith("data:"), img);
+  ok((await page.getAttribute(img, "src")) === rot, "das erste Foto wird angezeigt");
+  await page.evaluate(async (id) => {
+    const cv = document.createElement("canvas"); cv.width = cv.height = 8;
+    const g = cv.getContext("2d"); g.fillStyle = "#00f"; g.fillRect(0, 0, 8, 8);
+    const blob = await new Promise((r) => cv.toBlob(r, "image/png"));
+    photoFor = id;
+    await uploadPhoto(new File([blob], "blau.png", { type: "image/png" }));
+  }, mitFoto);
+  const neu = await fetch(BASE + "/api/photo/" + mitFoto, { headers: { "x-pin": PIN } }).then((r) => r.text());
+  ok(neu !== rot && neu.startsWith("data:image/jpeg"), "der Server hat das neue Foto");
+  await page.waitForFunction((sel) => document.querySelector(sel)?.src.startsWith("data:"), img);
+  ok((await page.getAttribute(img, "src")) === neu, "und die App zeigt es sofort, nicht das alte aus dem Cache");
+  await api("entry/" + mitFoto, "DELETE");
+
   ok(errors.length === 0, "keine JavaScript-Fehler" + (errors.length ? ": " + errors[0] : ""));
   await browser.close();
   console.log(`\n${pass} ok, ${fail} fehlgeschlagen\n`);

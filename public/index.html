@@ -606,15 +606,16 @@ function submitPin() {
   const done = pinResolve; pinResolve = null; done();
 }
 
-async function api(p, method = "GET", body, _retry = 0) {
+async function api(p, method = "GET", body, _retry = 0, init = {}) {
   const r = await fetch("/api/" + p, {
+    ...init,
     method,
     headers: { "content-type": "application/json", "x-pin": pin },
     body: body ? JSON.stringify(body) : undefined,
   });
   if (r.status === 401) {
     await askPin(_retry > 0);
-    return api(p, method, body, _retry + 1);
+    return api(p, method, body, _retry + 1, init);
   }
   if (!r.ok && r.headers.get("content-type")?.includes("json")) {
     const e = await r.json().catch(() => ({}));
@@ -2043,6 +2044,7 @@ const uploadPhoto = guard(async file => {
   const photo = await shrink(file);
   await api("entry/" + photoFor + "/photo", "POST", { photo });
   photoCache.delete(String(photoFor));
+  photoFresh.add(String(photoFor));
   photoFor = null;
   toast("Foto angehängt.");
   await load();
@@ -2127,9 +2129,14 @@ function render() {
 }
 // Fotos: ein geladenes Bild bleibt im Speicher, neu geholt wird es nur, wenn es
 // sich geändert hat. Und erst, wenn es gleich auf den Bildschirm kommt.
-const photoCache = new Map();
+// Ein eben getauschtes Foto am Browser-Cache vorbei holen - der Server gibt
+// Fotos mit langer Haltbarkeit aus, sonst käme das alte Bild zurück.
+const photoCache = new Map(), photoFresh = new Set();
 const fetchPhoto = (id, img) => {
-  if (!photoCache.has(id)) photoCache.set(id, api("photo/" + id).then(r => r.text()).catch(e => { photoCache.delete(id); throw e; }));
+  if (!photoCache.has(id)) {
+    const init = photoFresh.delete(id) ? { cache: "reload" } : {};
+    photoCache.set(id, api("photo/" + id, "GET", undefined, 0, init).then(r => r.text()).catch(e => { photoCache.delete(id); throw e; }));
+  }
   photoCache.get(id).then(src => { img.src = src; }, () => img.remove());
 };
 const photoWatch = "IntersectionObserver" in window
