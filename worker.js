@@ -399,9 +399,13 @@ export default {
           const post = await postOf(db, m[2]);
           if (post) {
             const marks = post.ids.map(() => "?").join(",");
-            await db.batch(["kudos", "comments"].map((t) =>
-              db.prepare(`DELETE FROM ${t} WHERE entry_id IN (${marks})`).bind(...post.ids))
-              .concat(db.prepare(`DELETE FROM entries WHERE id IN (${marks})`).bind(...post.ids)));
+            await db.batch([
+              // Uebernommene Einheiten merken, sonst holt der Import sie zurueck.
+              db.prepare(`INSERT OR IGNORE INTO dropped(ext_id,deleted) SELECT ext_id,? FROM entries WHERE id IN (${marks}) AND ext_id IS NOT NULL`)
+                .bind(new Date().toISOString(), ...post.ids),
+              ...["kudos", "comments", "entries"].map((t) =>
+                db.prepare(`DELETE FROM ${t} WHERE ${t === "entries" ? "id" : "entry_id"} IN (${marks})`).bind(...post.ids)),
+            ]);
           }
           return json({ ok: true });
         }
@@ -733,7 +737,7 @@ export default {
 
         let name = "";
         try {
-          name = await icu.verify({ athlete_id: athlete, api_key: key });
+          name = await icu.verify({ athlete_id: athlete, api_key: key, base: env.ICU_BASE });
         } catch (e) {
           return json({ error: String(e.message || e) }, 400);
         }
@@ -798,7 +802,7 @@ async function syncMember(env, db, memberId, ctx) {
 
   let list;
   try {
-    list = await icu.activitiesSince(link, oldest);
+    list = await icu.activitiesSince({ ...link, base: env.ICU_BASE }, oldest);
   } catch (e) {
     console.log("Import für", member.name, "fehlgeschlagen:", String(e.message || e));
     return [];
@@ -811,12 +815,14 @@ async function syncMember(env, db, memberId, ctx) {
     const m = icu.mapActivity(act);
     if (!isDate(m.date) || m.minutes < IMPORT_MIN_MINUTES) continue;
 
+    // Geloeschte Einheiten (Tabelle dropped) bleiben geloescht.
     const res = await db
-      .prepare("INSERT OR IGNORE INTO entries(member_id,date,kind,units,sport,note,meta,photo,created,ext_id) VALUES(?,?,?,1,?,?,?,NULL,?,?)")
+      .prepare("INSERT OR IGNORE INTO entries(member_id,date,kind,units,sport,note,meta,photo,created,ext_id) " +
+               "SELECT ?,?,?,1,?,?,?,NULL,?,? WHERE NOT EXISTS (SELECT 1 FROM dropped WHERE ext_id=?)")
       .bind(member.id, m.date, "workout", m.sport || null, m.note || "",
-            m.meta ? JSON.stringify(m.meta) : null, new Date().toISOString(), m.extId)
+            m.meta ? JSON.stringify(m.meta) : null, new Date().toISOString(), m.extId, m.extId)
       .run();
-    if (!res.meta?.changes) {                  // kannten wir schon
+    if (!res.meta?.changes) {                  // kannten wir schon oder wurde geloescht
       await addPower(db, m);
       continue;
     }

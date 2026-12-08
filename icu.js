@@ -13,6 +13,8 @@
 //   GET /api/v1/athlete/{id}/activities?oldest=&newest=
 
 const BASE = "https://intervals.icu/api/v1";
+// Nur fuer lokale Tests: ICU_BASE in .dev.vars zeigt auf einen Testdienst.
+const baseOf = (link) => link.base || BASE;
 
 const auth = (key) => "Basic " + btoa("API_KEY:" + key);
 
@@ -24,7 +26,7 @@ const normId = (id) => {
 async function call(link, path) {
   let res;
   try {
-    res = await fetch(BASE + "/athlete/" + normId(link.athlete_id) + path, {
+    res = await fetch(baseOf(link) + "/athlete/" + normId(link.athlete_id) + path, {
       headers: { authorization: auth(link.api_key), accept: "application/json" },
     });
   } catch {

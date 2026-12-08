@@ -30,6 +30,9 @@ export const SCHEMA = [
   "CREATE TABLE IF NOT EXISTS kudos(entry_id INTEGER NOT NULL, member_id INTEGER NOT NULL, created TEXT, PRIMARY KEY(entry_id, member_id))",
   "CREATE TABLE IF NOT EXISTS comments(id INTEGER PRIMARY KEY AUTOINCREMENT, entry_id INTEGER NOT NULL, member_id INTEGER NOT NULL, text TEXT NOT NULL, created TEXT)",
   "CREATE INDEX IF NOT EXISTS idx_comments_entry ON comments(entry_id, id)",
+  // Geloeschte Importe: wer eine uebernommene Einheit loescht, will sie nicht
+  // beim naechsten Abgleich zurueck. Der Import ueberspringt diese Kennungen.
+  "CREATE TABLE IF NOT EXISTS dropped(ext_id TEXT PRIMARY KEY, deleted TEXT)",
 ];
 
 // Nachträgliche Spalten: SQLite kennt kein ADD COLUMN IF NOT EXISTS,
