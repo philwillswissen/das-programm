@@ -198,6 +198,15 @@ details.more[open] summary::after{content:" \25B4"}
 .avs .av+.av{margin-left:-12px}
 .avs .av.n{background:var(--chip);color:var(--fg);font-size:12px}
 .avpick{text-align:center}
+.av[data-m]{cursor:zoom-in}
+/* Profilbild groß: antippen daneben, ✕, Zurück oder Esc schließt */
+#avbig{position:fixed;inset:0;z-index:60;background:rgba(2,6,23,.9);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);display:grid;place-items:center;padding:24px;animation:avfade .18s ease-out}
+#avbig[hidden]{display:none}
+#avbig figure{margin:0;text-align:center}
+#avbig img{width:min(82vw,62vh,440px);aspect-ratio:1;border-radius:50%;object-fit:cover;box-shadow:0 10px 40px rgba(0,0,0,.45)}
+#avbig figcaption{color:#fff;font-size:20px;font-weight:700;margin-top:16px}
+#avbig button.x{position:absolute;top:calc(12px + env(safe-area-inset-top));right:12px;color:#fff;font-size:22px;min-width:44px;min-height:44px}
+@keyframes avfade{from{opacity:0}}
 .avpick .row{justify-content:center}
 .post .act{font-size:16px;margin-top:9px}
 .post button.more-btn{font-size:20px;letter-spacing:1px;line-height:1;color:var(--mut)}
@@ -373,6 +382,10 @@ button.i::after{content:"";position:absolute;inset:-11px}
 </nav>
 <div class="toast" id="toast"></div>
 <div id="tip"></div>
+<div id="avbig" role="dialog" aria-modal="true" aria-label="Profilbild" hidden>
+  <button class="x" onclick="closeAvatar()" aria-label="Schließen">✕</button>
+  <figure onclick="event.stopPropagation()"><img alt=""><figcaption></figcaption></figure>
+</div>
 <div id="backdrop" onclick="laterInstall(false);hideInfo();askClose(false);closeSheet()"></div>
 <div id="install" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="installTitle"></div>
 <div id="info" class="sheet" role="dialog" tabindex="-1" aria-modal="true"></div>
@@ -1280,10 +1293,40 @@ function avatarStyle(memberId) {
 function av(memberId, size = "") {
   const m = D.members.find(x => x.id === memberId);
   const cls = "av" + (size ? " " + size : "");
-  if (m?.avatar) return `<span class="${cls}"><img src="${esc(m.avatar)}" alt="" loading="lazy" decoding="async"></span>`;
+  if (m?.avatar) return `<span class="${cls}" data-m="${m.id}"><img src="${esc(m.avatar)}" alt="" loading="lazy" decoding="async"></span>`;
   // Der Buchstabe kommt per CSS: so steht er nicht doppelt im Text ("BBen").
   return `<span class="${cls}"${avatarStyle(memberId)} data-i="${esc((m?.name || "?").slice(0, 1).toUpperCase())}"></span>`;
 }
+// Profilbild groß zeigen. Ein Eintrag im Verlauf, damit die Zurück-Taste
+// (Android) das Bild schließt statt die Seite zu wechseln.
+function openAvatar(memberId) {
+  const m = D.members.find(x => x.id === memberId), box = document.getElementById("avbig");
+  if (!m?.avatar || !box) return;
+  box.querySelector("img").src = m.avatar;
+  box.querySelector("figcaption").textContent = m.name;
+  box.hidden = false;
+  try { history.pushState({ avbig: 1 }, ""); } catch {}
+  box.querySelector("button.x").focus({ preventScroll: true });
+}
+function closeAvatar(fromBack) {
+  const box = document.getElementById("avbig");
+  if (!box || box.hidden) return;
+  box.hidden = true;
+  if (!fromBack && history.state?.avbig) history.back();
+}
+addEventListener("popstate", () => closeAvatar(true));
+addEventListener("keydown", e => { if (e.key === "Escape" && !document.getElementById("avbig")?.hidden) { e.preventDefault(); closeAvatar(); } });
+// Antippen eines Bildes vergrößert es - außer in Knöpfen (Personenwahl,
+// Teilnehmerliste), die tun weiter, was sie tun.
+document.addEventListener("click", e => {
+  const box = e.target.closest?.("#avbig");
+  if (box) { if (!e.target.closest("figure")) closeAvatar(); return; }
+  const a = e.target.closest?.(".av[data-m]");
+  if (!a || a.closest("button")) return;
+  e.preventDefault();
+  openAvatar(+a.dataset.m);
+});
+
 // Mehrere Personen übereinander, ab der vierten nur noch "+n".
 function avStack(ids) {
   const shown = ids.slice(0, 3);
@@ -2080,8 +2123,8 @@ const uploadPhoto = guard(async file => {
   await load();
 });
 
-// Profilbild: wird hier quadratisch zugeschnitten und auf 256 px verkleinert,
-// damit es klein bleibt (~20 KB) und überall gleich aussieht.
+// Profilbild: wird hier quadratisch zugeschnitten und auf 512 px verkleinert -
+// klein genug (~40 KB), aber auch groß angezeigt noch scharf.
 function avatarPicker(m) {
   return `<div class="avpick" data-member="${m.id}">${av(m.id, "xl")}
     <div class="row"><button class="s go" onclick="pickAvatar(${m.id})">${m.avatar ? "Bild ändern" : "Bild wählen"}</button>
@@ -2095,11 +2138,11 @@ async function squareAvatar(file) {
     // Quer: Mitte. Hochkant: eher oben, da sitzt meist das Gesicht.
     const sx = (img.width - side) / 2, sy = (img.height - side) * 0.3;
     const cv = document.createElement("canvas");
-    cv.width = cv.height = 256;
+    cv.width = cv.height = 512;
     const g = cv.getContext("2d");
-    g.fillStyle = "#fff"; g.fillRect(0, 0, 256, 256);   // durchsichtige PNGs nicht schwarz
+    g.fillStyle = "#fff"; g.fillRect(0, 0, 512, 512);   // durchsichtige PNGs nicht schwarz
     g.imageSmoothingQuality = "high";
-    g.drawImage(img, sx, sy, side, side, 0, 0, 256, 256);
+    g.drawImage(img, sx, sy, side, side, 0, 0, 512, 512);
     let q = 0.85, out = cv.toDataURL("image/jpeg", q);
     while (out.length > 150000 && q > 0.4) { q -= 0.15; out = cv.toDataURL("image/jpeg", q); }
     return out;

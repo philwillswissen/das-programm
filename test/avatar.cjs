@@ -178,9 +178,36 @@ const JPEG = "data:image/jpeg;base64," + require("node:fs").readFileSync(__dirna
   const mine = st.members.find((m) => m.id === anna).avatar;
   ok(!!mine && await page.locator(`.avpick .av img[src="${mine}"]`).count() === 1, "eigenes Bild hochladen: sofort zu sehen");
   const dims = await page.evaluate(async (u) => { const i = new Image(); i.src = u; await i.decode(); return [i.naturalWidth, i.naturalHeight]; }, mine);
-  ok(dims[0] === 256 && dims[1] === 256, "auf 256 × 256 zugeschnitten (" + dims.join("×") + ")");
+  ok(dims[0] === 512 && dims[1] === 512, "auf 512 × 512 zugeschnitten (" + dims.join("×") + ")");
   const size = Number((await fetch(BASE + mine)).headers.get("content-length") || 0) || (await (await fetch(BASE + mine)).arrayBuffer()).byteLength;
   ok(size > 0 && size < 110000, "klein genug: " + Math.round(size / 1024) + " KB");
+
+  console.log("\n== Groß anzeigen ==");
+  await page.goto(BASE + "/#feed"); await page.reload();
+  await page.waitForSelector(".post .av img");
+  const startUrl = page.url();
+  await page.locator(".post .av[data-m] img").first().click();
+  await page.waitForSelector("#avbig:not([hidden])");
+  ok(await page.locator("#avbig img").getAttribute("src") === benNow, "Antippen zeigt das Bild groß");
+  ok((await page.locator("#avbig figcaption").textContent()) === "Ben", "mit Namen darunter");
+  const w = await page.locator("#avbig img").evaluate(i => i.getBoundingClientRect().width);
+  ok(w > 250, "wirklich groß: " + Math.round(w) + " px breit");
+  await page.locator("#avbig button.x").click();
+  ok(await page.locator("#avbig").isHidden(), "✕ schließt");
+  await page.locator(".post .av[data-m] img").first().click();
+  await page.mouse.click(10, 10);
+  ok(await page.locator("#avbig").isHidden(), "daneben tippen schließt");
+  await page.locator(".post .av[data-m] img").first().click();
+  await page.goBack();
+  await page.waitForTimeout(300);
+  ok(await page.locator("#avbig").isHidden() && page.url() === startUrl, "Zurück-Taste schließt und bleibt im Feed");
+  await page.locator(".post .av[data-m] img").first().click();
+  await page.keyboard.press("Escape");
+  ok(await page.locator("#avbig").isHidden(), "Esc schließt");
+  ok(page.url() === startUrl && await page.locator(".post").count() > 0, "Seite bleibt, wo sie war");
+  const chrisPlain = page.locator(".post .who").filter({ hasText: "Chris" }).locator(".av").first();
+  await chrisPlain.click();
+  ok(await page.locator("#avbig").isHidden(), "Anfangsbuchstabe ohne Bild öffnet nichts");
 
   await page.goto(BASE + "/#set/gruppe");
   await page.click(`.plist .prow:has-text("Chris")`);
