@@ -186,7 +186,28 @@ details.more[open] summary::after{content:" \25B4"}
 .day:first-child{margin-top:0}
 .post{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:13px 14px;margin-bottom:10px;box-shadow:var(--shadow)}
 .post .who{display:flex;align-items:center;gap:10px}
-.post .av{width:34px;height:34px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font-weight:700;font-size:14px;flex:0 0 auto}
+/* Profilbild oder Anfangsbuchstabe */
+.av{width:34px;height:34px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font-weight:700;font-size:14px;flex:0 0 auto;overflow:hidden}
+.av img{width:100%;height:100%;object-fit:cover;display:block}
+.av[data-i]::before{content:attr(data-i)}
+.av.sm{display:inline-grid;width:22px;height:22px;font-size:11px;vertical-align:middle;margin:-3px 6px 0 0}
+.av.xs{display:inline-grid;width:18px;height:18px;font-size:9px;vertical-align:middle;margin:-2px 5px 0 0}
+.av.xl{width:96px;height:96px;font-size:38px;margin:4px auto 10px}
+.avs{display:flex;flex:0 0 auto}
+.avs .av{border:2px solid var(--card)}
+.avs .av+.av{margin-left:-12px}
+.avs .av.n{background:var(--chip);color:var(--fg);font-size:12px}
+.avpick{text-align:center}
+.av[data-m]{cursor:zoom-in}
+/* Profilbild groß: antippen daneben, ✕, Zurück oder Esc schließt */
+#avbig{position:fixed;inset:0;z-index:60;background:rgba(2,6,23,.9);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);display:grid;place-items:center;padding:24px;animation:avfade .18s ease-out}
+#avbig[hidden]{display:none}
+#avbig figure{margin:0;text-align:center}
+#avbig img{width:min(82vw,62vh,440px);aspect-ratio:1;border-radius:50%;object-fit:cover;box-shadow:0 10px 40px rgba(0,0,0,.45)}
+#avbig figcaption{color:#fff;font-size:20px;font-weight:700;margin-top:16px}
+#avbig button.x{position:absolute;top:calc(12px + env(safe-area-inset-top));right:12px;color:#fff;font-size:22px;min-width:44px;min-height:44px}
+@keyframes avfade{from{opacity:0}}
+.avpick .row{justify-content:center}
 .post .act{font-size:16px;margin-top:9px}
 .post button.more-btn{font-size:20px;letter-spacing:1px;line-height:1;color:var(--mut)}
 /* Kudos und Kommentare unter einem Beitrag */
@@ -313,7 +334,8 @@ button.i::after{content:"";position:absolute;inset:-11px}
 .welcome img{width:64px;height:64px;border-radius:18px;display:block;margin:0 auto 12px}
 .welcome h2{display:block;font-size:22px;margin:0 0 6px}
 .welcome .sub{font-size:15px;max-width:30ch;margin:0 auto 16px}
-.welcome .seg.who button{min-height:52px;font-size:16px}
+.welcome .seg.who button{min-height:52px;font-size:16px;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.welcome .seg.who .av{margin:0}
 
 /* Messwerte: Zahl groß, Bezeichnung klein darunter */
 .mrow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
@@ -327,7 +349,6 @@ button.i::after{content:"";position:absolute;inset:-11px}
   border:0;border-top:1px solid var(--line);border-radius:0;margin:0;padding:10px 2px;min-height:56px}
 .plist button.prow:first-child{border-top:0}
 .plist button.prow:active{background:var(--chip)}
-.plist .av{width:34px;height:34px;border-radius:50%;background:var(--acc);color:#fff;display:grid;place-items:center;font-weight:700;font-size:14px;flex:0 0 auto}
 .plist .pt{flex:1;min-width:0}
 .plist .pt b{display:block;font-weight:600}
 .plist .pt span{font-size:13px;color:var(--mut)}
@@ -361,6 +382,10 @@ button.i::after{content:"";position:absolute;inset:-11px}
 </nav>
 <div class="toast" id="toast"></div>
 <div id="tip"></div>
+<div id="avbig" role="dialog" aria-modal="true" aria-label="Profilbild" hidden>
+  <button class="x" onclick="closeAvatar()" aria-label="Schließen">✕</button>
+  <figure onclick="event.stopPropagation()"><img alt=""><figcaption></figcaption></figure>
+</div>
 <div id="backdrop" onclick="laterInstall(false);hideInfo();askClose(false);closeSheet()"></div>
 <div id="install" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="installTitle"></div>
 <div id="info" class="sheet" role="dialog" tabindex="-1" aria-modal="true"></div>
@@ -723,7 +748,7 @@ function viewHome() {
       <tr><th></th>${prev.map(w => `<th class="nw">${kurz(w)}</th>`).join("")}<th class="nw" title="Woche ab ${dm(cur)}">diese</th><th>\u{1F525}</th></tr>
       ${D.members.map(m => {
         const d = done(m.id, cur), k = sick(m.id, cur), cr = credit(m.id, cur), ok = cr >= s.required;
-        return `<tr><td class="nm">${esc(m.name)}${m.id === me ? ' <span class="chip">du</span>' : ""}</td>
+        return `<tr><td class="nm">${av(m.id, "sm")}${esc(m.name)}${m.id === me ? ' <span class="chip">du</span>' : ""}</td>
           ${prev.map(w => `<td>${feld(m, w)}</td>`).join("")}
           <td class="now ${ok ? "ok" : ""}">${d}${k ? " +" + k + "🤒" : ""} / ${s.required}${ok ? " ✓" : ""}</td>
           <td>${st[m.id]?.streak || "–"}</td></tr>`;
@@ -741,7 +766,7 @@ function viewHome() {
       ${showCredits ? th("credits", "✨", "Guthaben") : ""}</tr>
     ${board.map(m => {
       const b = st[m.id], i = platz.get(m.id);
-      return `<tr><td class="who">${["🥇", "🥈", "🥉"][i] || i + 1 + "."}&nbsp;${esc(m.name)}</td>
+      return `<tr><td class="who">${["🥇", "🥈", "🥉"][i] || i + 1 + "."}&nbsp;${av(m.id, "sm")}${esc(m.name)}</td>
         <td class="nw">${b.weeksDone}/${b.weeks}${b.saved ? ` <span class="ok" title="mit Guthaben gerettet">✨</span>` : ""}</td>
         <td>${b.sessions}</td><td>${b.bestStreak || "–"}</td>
         ${showCredits ? `<td class="nw">${fmtCredits(b.credits)}</td>` : ""}</tr>`;
@@ -954,7 +979,7 @@ function viewStats() {
 
   // Nur Kennzahlen, die jeder Eintrag hat - Dauer und Strecke sind freiwillig,
   // Summen daraus wären bei jedem Eintrag ohne Messwerte zu klein.
-  const tiles = `<div class="card"><h2>${esc(title)} · seit ${d.first ? dm(d.first) : "Beginn"}</h2>
+  const tiles = `<div class="card"><h2>${mine ? av(me, "sm") : ""}${esc(title)} · seit ${d.first ? dm(d.first) : "Beginn"}</h2>
     <div class="tiles">
       <div class="tile"><b>${nf(d.sessions)}</b><span>Einheiten</span></div>
       <div class="tile"><b>${nf(d.sportCount)}</b><span>${d.sportCount === 1 ? "Sportart" : "Sportarten"}</span></div>
@@ -1124,7 +1149,7 @@ function viewFeed() {
     const n = names.length > 1 ? names.slice(0, -1).join(", ") + " & " + names[names.length - 1] : names[0];
     const meta = e.meta ? Object.entries(JSON.parse(e.meta)) : [];
     return `<div class="post">
-      <div class="who"><div class="av"${names.length > 1 ? "" : avatarStyle(e.crew[0])}>${names.length > 1 ? names.length : esc(names[0].slice(0, 1).toUpperCase())}</div>
+      <div class="who">${names.length > 1 ? avStack(e.crew) : av(e.crew[0])}
         <div style="flex:1;min-width:0"><b>${esc(n)}</b>${e.crew.includes(me) ? ' <span class="chip">du</span>' : ""}
           ${names.length > 1 ? '<div class="sub">zusammen unterwegs</div>' : ""}</div>
         <button class="x more-btn" onclick="postMenu(${e.id})" title="Aktionen" aria-label="Aktionen">\u22EF</button></div>
@@ -1155,7 +1180,7 @@ function ago(iso) {
   if (min < 24 * 60) return `vor ${Math.round(min / 60)} Std.`;
   return relDay(new Date(t - new Date(t).getTimezoneOffset() * 60000).toISOString().slice(0, 10));
 }
-const cmtHtml = c => `<b>${esc(nameOfId(c.member_id))}</b><span class="tx">${esc(c.text)}</span><span class="when">${esc(ago(c.created))}</span>`;
+const cmtHtml = c => `${av(c.member_id, "xs")}<b>${esc(nameOfId(c.member_id))}</b><span class="tx">${esc(c.text)}</span><span class="when">${esc(ago(c.created))}</span>`;
 function socialBar(e) {
   const key = e.key || e.id;
   const ks = kudosOf(key), cs = commentsOf(key);
@@ -1263,6 +1288,50 @@ function avatarStyle(memberId) {
   if (i < 0 || D.members.length > 8) return "";
   return ` style="background:${seriesColor(i)};color:${AV_TEXT[i]}"`;
 }
+// Profilbild einer Person; ohne Bild der Anfangsbuchstabe in ihrer Farbe.
+// size: "" (34 px), "sm" (22), "xs" (18) oder "xl" (96).
+function av(memberId, size = "") {
+  const m = D.members.find(x => x.id === memberId);
+  const cls = "av" + (size ? " " + size : "");
+  if (m?.avatar) return `<span class="${cls}" data-m="${m.id}"><img src="${esc(m.avatar)}" alt="" loading="lazy" decoding="async"></span>`;
+  // Der Buchstabe kommt per CSS: so steht er nicht doppelt im Text ("BBen").
+  return `<span class="${cls}"${avatarStyle(memberId)} data-i="${esc((m?.name || "?").slice(0, 1).toUpperCase())}"></span>`;
+}
+// Profilbild groß zeigen. Ein Eintrag im Verlauf, damit die Zurück-Taste
+// (Android) das Bild schließt statt die Seite zu wechseln.
+function openAvatar(memberId) {
+  const m = D.members.find(x => x.id === memberId), box = document.getElementById("avbig");
+  if (!m?.avatar || !box) return;
+  box.querySelector("img").src = m.avatar;
+  box.querySelector("figcaption").textContent = m.name;
+  box.hidden = false;
+  try { history.pushState({ avbig: 1 }, ""); } catch {}
+  box.querySelector("button.x").focus({ preventScroll: true });
+}
+function closeAvatar(fromBack) {
+  const box = document.getElementById("avbig");
+  if (!box || box.hidden) return;
+  box.hidden = true;
+  if (!fromBack && history.state?.avbig) history.back();
+}
+addEventListener("popstate", () => closeAvatar(true));
+addEventListener("keydown", e => { if (e.key === "Escape" && !document.getElementById("avbig")?.hidden) { e.preventDefault(); closeAvatar(); } });
+// Antippen eines Bildes vergrößert es - außer in Knöpfen (Personenwahl,
+// Teilnehmerliste), die tun weiter, was sie tun.
+document.addEventListener("click", e => {
+  const box = e.target.closest?.("#avbig");
+  if (box) { if (!e.target.closest("figure")) closeAvatar(); return; }
+  const a = e.target.closest?.(".av[data-m]");
+  if (!a || a.closest("button")) return;
+  e.preventDefault();
+  openAvatar(+a.dataset.m);
+});
+
+// Mehrere Personen übereinander, ab der vierten nur noch "+n".
+function avStack(ids) {
+  const shown = ids.slice(0, 3);
+  return `<span class="avs">${shown.map(id => av(id)).join("")}${ids.length > 3 ? `<span class="av n">+${ids.length - 3}</span>` : ""}</span>`;
+}
 
 // Ändern, Foto und Löschen hinter einem Knopf - nicht mehr offen an jedem Beitrag.
 function postMenu(id) {
@@ -1299,7 +1368,7 @@ function welcome() {
   return `<div class="card welcome"><img src="/icon-192.png?v=__V__" alt="">
     <h2>Wer bist du?</h2>
     <div class="sub">Einmal auswählen – dieses Handy merkt sich das. Kein Konto, kein Passwort.</div>
-    <div class="seg who">${D.members.map(m => `<button onclick="pickMe(${m.id})">${esc(m.name)}</button>`).join("")}</div>
+    <div class="seg who">${D.members.map(m => `<button onclick="pickMe(${m.id})">${av(m.id, "sm")}${esc(m.name)}</button>`).join("")}</div>
     <button class="link" style="margin-top:10px" onclick="try{sessionStorage.lookOnly='1'}catch{};render();setTimeout(() => showInstall(), 800)">Erst mal nur umsehen</button></div>`;
 }
 // Beim ersten Start steht nur die eine Frage da: keine Navigation, kein Installationsfenster.
@@ -1331,7 +1400,7 @@ function planCards() {
         <div class="sub">${relDay(p.date)}${p.time ? ", " + esc(p.time) + " Uhr" : ""} · von ${esc(nameOf(p.member_id))}</div></div>
         ${p.member_id === me ? `<button class="x" onclick="delPlan(${p.id})">✕</button>` : ""}</div>
       ${p.note ? `<div class="sub" style="margin-top:4px">${esc(p.note)}</div>` : ""}
-      <div class="flex" style="margin-top:8px"><div class="sub">${names.length ? "Dabei: " + names.map(esc).join(", ") : "Noch niemand dabei."}</div>
+      <div class="flex" style="margin-top:8px"><div class="sub">${names.length ? "Dabei: " + joined.map(id => av(id, "xs") + esc(nameOf(id))).join(", ") : "Noch niemand dabei."}</div>
       ${me ? `<button class="s${inIt ? "" : " go"}" onclick="joinPlan(${p.id}, ${inIt})">
         ${inIt ? "Doch nicht" : "Bin dabei"}</button>` : ""}</div></div>`;
   }).join("");
@@ -1728,6 +1797,9 @@ function viewSetMe() {
       ${D.members.map(m => `<option value="${m.id}"${m.id === me ? " selected" : ""}>${esc(m.name)}</option>`).join("")}</select>
     <div class="hint">Damit ist der Eintrag immer schon richtig vorbelegt. Kein Profil, kein Login.</div></div>
 
+  ${me && D.members.find(m => m.id === me) ? `<div class="card"><h2>Dein Bild</h2>${avatarPicker(D.members.find(m => m.id === me))}
+    <div class="hint">Erscheint im Feed, in der Rangliste und in den Benachrichtigungen der anderen, wenn du Sport machst oder Kudos bekommst.</div></div>` : ""}
+
   <div class="card"><h2>Benachrichtigungen</h2>
     ${!canPush ? '<div class="sub">Dieser Browser unterstützt keine Push-Benachrichtigungen.</div>'
       : !D.vapidPublicKey ? '<div class="sub">Auf dem Server sind keine VAPID-Keys hinterlegt.</div>'
@@ -1833,7 +1905,7 @@ function viewSetGroup() {
 
   <div class="card"><h2>Teilnehmer</h2>
     <div class="plist">${D.members.map(m => `<button class="prow" onclick="memberSheet(${m.id})">
-      <span class="av"${avatarStyle(m.id)}>${esc(m.name.slice(0, 1).toUpperCase())}</span>
+      ${av(m.id)}
       <span class="pt"><b>${esc(m.name)}</b><span>dabei seit ${longDate(m.joined || s.start)}</span></span>
       <span class="chev">›</span></button>`).join("")}</div>
     <div class="row" style="margin-top:8px"><input id="nm" placeholder="Neuer Teilnehmer" aria-label="Neuer Teilnehmer"><button class="s" onclick="addMember()">Hinzufügen</button></div>
@@ -1981,6 +2053,7 @@ function memberSheet(id) {
   const m = D.members.find(x => x.id === id);
   if (!m) return;
   openSheet(`<h3>${esc(m.name)}</h3>
+    ${avatarPicker(m)}
     <label for="pName">Name</label><input id="pName" value="${esc(m.name)}" autocomplete="off">
     <label for="pJoined">Dabei seit</label><input id="pJoined" type="date" value="${esc(m.joined || D.settings.start)}">
     <div class="hint">Ab diesem Tag zählt die Person mit – wer später dazukommt, zahlt nicht rückwirkend.</div>
@@ -2048,6 +2121,70 @@ const uploadPhoto = guard(async file => {
   photoFor = null;
   toast("Foto angehängt.");
   await load();
+});
+
+// Profilbild: wird hier quadratisch zugeschnitten und auf 512 px verkleinert -
+// klein genug (~40 KB), aber auch groß angezeigt noch scharf.
+function avatarPicker(m) {
+  return `<div class="avpick" data-member="${m.id}">${av(m.id, "xl")}
+    <div class="row"><button class="s go" onclick="pickAvatar(${m.id})">${m.avatar ? "Bild ändern" : "Bild wählen"}</button>
+      ${m.avatar ? `<button class="s" onclick="removeAvatar(${m.id})">Entfernen</button>` : ""}</div></div>`;
+}
+async function squareAvatar(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = () => rej(new Error("Bild konnte nicht gelesen werden.")); i.src = url; });
+    const side = Math.min(img.width, img.height);
+    // Quer: Mitte. Hochkant: eher oben, da sitzt meist das Gesicht.
+    const sx = (img.width - side) / 2, sy = (img.height - side) * 0.3;
+    const cv = document.createElement("canvas");
+    cv.width = cv.height = 512;
+    const g = cv.getContext("2d");
+    g.fillStyle = "#fff"; g.fillRect(0, 0, 512, 512);   // durchsichtige PNGs nicht schwarz
+    g.imageSmoothingQuality = "high";
+    g.drawImage(img, sx, sy, side, side, 0, 0, 512, 512);
+    let q = 0.85, out = cv.toDataURL("image/jpeg", q);
+    while (out.length > 150000 && q > 0.4) { q -= 0.15; out = cv.toDataURL("image/jpeg", q); }
+    return out;
+  } finally { URL.revokeObjectURL(url); }
+}
+let avatarFor = null;
+function pickAvatar(memberId) {
+  avatarFor = memberId;
+  let input = document.getElementById("avatarPick");
+  if (!input) {
+    input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.id = "avatarPick";
+    input.style.display = "none";
+    input.onchange = () => uploadAvatar(input.files[0]).finally(() => { input.value = ""; });
+    document.body.appendChild(input);
+  }
+  input.click();
+}
+function paintAvatar(memberId) {
+  const m = D.members.find(x => x.id === memberId);
+  if (m) document.querySelectorAll(`.avpick[data-member="${memberId}"]`).forEach(box => { box.outerHTML = avatarPicker(m); });
+  render();
+}
+const uploadAvatar = guard(async file => {
+  const id = avatarFor;
+  if (!file || !id) return;
+  const avatar = await squareAvatar(file);
+  const r = await api(`member/${id}/avatar`, "POST", { avatar }).then(r => r.json());
+  const m = D.members.find(x => x.id === id);
+  if (m) m.avatar = r.avatar;
+  avatarFor = null;
+  paintAvatar(id);
+  toast("Bild gespeichert.");
+});
+const removeAvatar = guard(async id => {
+  await api(`member/${id}/avatar`, "POST", { avatar: null });
+  const m = D.members.find(x => x.id === id);
+  if (m) m.avatar = null;
+  paintAvatar(id);
+  toast("Bild entfernt.");
 });
 
 const delExpense = guard(async id => {

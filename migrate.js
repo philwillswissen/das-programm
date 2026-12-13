@@ -47,6 +47,10 @@ export const ALTERS = [
   // Wer welche Pushes zu Kudos und Kommentaren will: all, mine oder off (leer = all)
   "ALTER TABLE members ADD COLUMN push_kudos TEXT",
   "ALTER TABLE members ADD COLUMN push_comments TEXT",
+  // Profilbild: das Bild selbst (data:-URL, quadratisch, klein) und eine
+  // Kennung aus seinem Inhalt, die in der Bildadresse steht.
+  "ALTER TABLE members ADD COLUMN avatar TEXT",
+  "ALTER TABLE members ADD COLUMN avatar_v TEXT",
   "CREATE UNIQUE INDEX IF NOT EXISTS idx_entries_ext ON entries(ext_id) WHERE ext_id IS NOT NULL",
 ];
 
