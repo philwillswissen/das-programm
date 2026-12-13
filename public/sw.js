@@ -35,7 +35,9 @@ self.addEventListener("push", e => {
   e.waitUntil(
     self.registration.showNotification(d.title || "Das Programm", {
       body: d.body || "Neuer Eintrag",
-      icon: "/icon-192.png?v=__V__",
+      // Profilbild der Person, um die es geht - sonst das App-Zeichen.
+      // (Android zeigt es groß neben dem Text, iOS ignoriert es.)
+      icon: (typeof d.icon === "string" && d.icon.startsWith("/avatar/")) ? d.icon : "/icon-192.png?v=__V__",
       badge: "/icon-192.png?v=__V__",
       tag: d.tag || "dp",
       renotify: true,

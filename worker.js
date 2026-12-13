@@ -61,11 +61,41 @@ function serveAsset(path, req) {
   return new Response(hit.body, { headers });
 }
 
+async function serveAvatar(env, id, v) {
+  const none = () => new Response("", { status: 404, headers: { "cache-control": "no-store" } });
+  if (!env.DB) return none();
+  let row;
+  try {
+    await migrate(env.DB);
+    row = await env.DB.prepare("SELECT avatar FROM members WHERE id=? AND avatar_v=?").bind(id, v).first();
+  } catch (e) {
+    console.log("Profilbild nicht lesbar", String(e));
+    return new Response("", { status: 503, headers: { "cache-control": "no-store" } });
+  }
+  const hit = row?.avatar && row.avatar.match(AVATAR_RE);
+  if (!hit) return none();
+  const raw = atob(row.avatar.slice(row.avatar.indexOf(",") + 1));
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  return new Response(bytes, {
+    headers: { "content-type": "image/" + hit[1], "cache-control": "public, max-age=31536000, immutable" },
+  });
+}
+
 const DEFAULTS = { required: 2, fine: 20, currency: "€", start: "", sickMax: 2, nudges: 1, place: "Nürnberg", tz: "Europe/Berlin", bonus: 0, bonusCost: 3, bonusSince: "", creditSteps: [1, 0.5, 0.3], creditMax: 9 };
 const KINDS = ["workout", "sick"];
 const INSERT_ENTRY =
   "INSERT INTO entries(member_id,date,kind,units,sport,note,meta,photo,created,group_id) VALUES(?,?,?,?,?,?,?,?,?,?)";
 const MAX_PHOTO = 700000;
+// Profilbilder kommen in der App auf 256 x 256 Pixel verkleinert an (~20 KB).
+const MAX_AVATAR = 200000;
+const AVATAR_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+// Adresse eines Profilbilds. Sie liegt ausserhalb von /api/ und braucht keine
+// PIN, denn das Handy holt das Bild einer Benachrichtigung selbst ab - ohne
+// PIN-Header. Dafuer steht eine Kennung aus dem Bildinhalt drin: Wer die
+// Adresse nicht aus der App kennt, kann sie nicht raten. Und ein neues Bild
+// hat eine neue Adresse, kann also ewig im Cache liegen.
+const avatarUrl = (m) => (m && m.avatar_v ? `/avatar/${m.id}-${m.avatar_v}.jpg` : null);
 // Kürzere Einheiten werden beim automatischen Import übergangen.
 const IMPORT_MIN_MINUTES = 20;
 
@@ -132,6 +162,12 @@ async function weekStanding(db) {
   return { required, credit, dow: (here.dow + 6) % 7 };   // dow: 0 = Montag
 }
 
+// Profilbild einer Person als Adresse fuer die Benachrichtigung (oder null).
+async function iconOf(db, memberId) {
+  const row = await db.prepare("SELECT id,avatar_v FROM members WHERE id=?").bind(memberId).first().catch(() => null);
+  return avatarUrl(row);
+}
+
 // Ein Push an ein Gerät. Meldet der Push-Dienst das Abo als erloschen
 // (404/410), fliegt es raus. Liefert den Status zurück.
 async function deliver(env, db, sub, payload) {
@@ -147,6 +183,8 @@ async function notify(env, db, entry, who, fromDevice) {
     .bind(fromDevice || "")
     .all();
   if (!results.length) return;
+  // Das Bild der Person, die Sport gemacht hat
+  const icon = await iconOf(db, entry.member_id);
 
   // Wie weit der Empfänger selbst ist - ab Wochenmitte wird das erwähnt.
   let missing = () => 0;
@@ -177,6 +215,7 @@ async function notify(env, db, entry, who, fromDevice) {
             // Pro Eintrag und Empfänger ein anderer Text, aber stabil.
             seed: ((entry.id || 0) * 2654435761 + (s.member_id || 0) * 97) >>> 0,
           }),
+          icon,
           tag: "entry-" + entry.id,
           url: "/#feed",
         });
@@ -230,10 +269,11 @@ async function pushTo(env, db, memberIds, fromDevice, payload) {
 async function notifyPlan(env, db, plan, proposer, fromDevice) {
   if (!env.VAPID_PUBLIC || !env.VAPID_PRIVATE) return;
   const { results } = await db.prepare("SELECT * FROM subs WHERE device != ?").bind(fromDevice || "").all();
+  const icon = await iconOf(db, plan.member_id);
   const when = plan.time ? `${plan.dateText} um ${plan.time}` : plan.dateText;
   const body = `${proposer} schlägt ${plan.sport || "eine Einheit"} vor – ${when}. Wer ist dabei?`;
   await Promise.all(results.map(async (s) => {
-    try { await deliver(env, db, s, { title: "Das Programm", body, tag: "plan-" + plan.id, url: "/#feed" }); }
+    try { await deliver(env, db, s, { title: "Das Programm", body, icon, tag: "plan-" + plan.id, url: "/#feed" }); }
     catch (e) { console.log("push failed", s.device, String(e)); }
   }));
 }
@@ -271,6 +311,8 @@ export default {
 
     if (!path.startsWith("/api/")) {
       if (method !== "GET" && method !== "HEAD") return new Response("Method not allowed", { status: 405 });
+      const av = path.match(/^\/avatar\/(\d+)-([a-z0-9]+)\.jpg$/);
+      if (av) return serveAvatar(env, av[1], av[2]);
       return serveAsset(path, req);
     }
     if (!env.DB) return json({ error: "Keine D1-Datenbank gebunden (wrangler.toml)." }, 500);
@@ -294,7 +336,8 @@ export default {
         const all = (sql) => db.prepare(sql).all().then((r) => r.results);
         const settings = await loadSettings(db);
         const [members, entries, expenses, plans, joins, events, links, kudos, comments] = await Promise.all([
-          all("SELECT id,name,joined,(lat IS NOT NULL) AS hasGeo,push_kudos,push_comments FROM members ORDER BY id"),
+          all("SELECT id,name,joined,(lat IS NOT NULL) AS hasGeo,push_kudos,push_comments,avatar_v FROM members ORDER BY id")
+            .then((rows) => rows.map(({ avatar_v, ...m }) => ({ ...m, avatar: avatarUrl({ id: m.id, avatar_v }) }))),
           all(
             "SELECT id,member_id,date,kind,units,sport,note,meta,created,group_id,(photo IS NOT NULL) AS hasPhoto FROM entries ORDER BY date DESC, id DESC"
           ),
@@ -456,6 +499,17 @@ export default {
         const res = await db.prepare(`UPDATE members SET ${sets.join(",")} WHERE id=?`).bind(...vals, m[1]).run();
         if (!res.meta?.changes) return json({ error: "Teilnehmer unbekannt." }, 404);
         return json({ ok: true });
+      }
+
+      // Profilbild setzen oder (avatar: null) entfernen
+      if ((m = path.match(/^\/api\/member\/(\d+)\/avatar$/)) && method === "POST") {
+        const avatar = body.avatar === null ? null : String(body.avatar || "");
+        if (avatar !== null && !AVATAR_RE.test(avatar)) return json({ error: "Kein Bild." }, 400);
+        if (avatar && avatar.length > MAX_AVATAR) return json({ error: "Bild zu groß." }, 413);
+        const v = avatar ? crypto.randomUUID().replace(/-/g, "").slice(0, 16) : null;
+        const res = await db.prepare("UPDATE members SET avatar=?, avatar_v=? WHERE id=?").bind(avatar, v, m[1]).run();
+        if (!res.meta?.changes) return json({ error: "Teilnehmer unbekannt." }, 404);
+        return json({ ok: true, avatar: avatarUrl({ id: Number(m[1]), avatar_v: v }) });
       }
 
       // Standort des Geräts - grob reicht, er dient nur dem Wetterhinweis.
@@ -633,10 +687,13 @@ export default {
             .prepare(`SELECT id,name FROM members WHERE id IN (${post.crew.map(() => "?").join(",")})`).bind(...post.crew).all();
           const owners = post.crew.map((id) => crewRows.find((r) => r.id === id)?.name).filter(Boolean);
           const to = await audience(db, "push_kudos", memberId, post.crew);
+          // Die anderen sehen, wer gefeiert wird; wer gefeiert wird, sieht, von wem.
+          const [ownerIcon, giverIcon] = await Promise.all([iconOf(db, post.author), iconOf(db, memberId)]);
           ctx.waitUntil(pushTo(env, db, to, clean(body.device, 64), (rid) => ({
             title: "Das Programm",
             body: kudosMessage({ givers, sport: post.sport, kind: post.kind, crew: post.crew.length,
               mine: post.crew.includes(rid), owners }),
+            icon: post.crew.includes(rid) ? giverIcon : ownerIcon,
             tag: "kudos-" + post.key, url: "/#feed",
           })).catch((e) => console.log("kudos push failed", String(e))));
         }
@@ -661,9 +718,11 @@ export default {
         const involved = [...new Set([...post.crew, ...talkers.map((t) => t.member_id)])];
         const to = await audience(db, "push_comments", memberId, involved);
         const author = await db.prepare("SELECT name FROM members WHERE id=?").bind(post.author).first();
+        const icon = await iconOf(db, memberId);
         ctx.waitUntil(pushTo(env, db, to, clean(body.device, 64), (rid) => ({
           ...commentMessage({ who: writer.name, text, sport: post.sport, kind: post.kind, crew: post.crew.length,
             mine: post.crew.includes(rid), author: author?.name }),
+          icon,
           tag: "comment-" + post.key, url: "/#feed",
         })).catch((e) => console.log("comment push failed", String(e))));
         return json({ ok: true, id, entry_id: post.key });
@@ -689,7 +748,7 @@ export default {
         const id = res.meta?.last_row_id;
         await db.prepare("INSERT OR IGNORE INTO plan_joins(plan_id,member_id) VALUES(?,?)").bind(id, memberId).run();
         ctx.waitUntil(
-          notifyPlan(env, db, { id, sport: clean(body.sport, 40), time, dateText: clean(body.dateText, 30) || body.date },
+          notifyPlan(env, db, { id, member_id: memberId, sport: clean(body.sport, 40), time, dateText: clean(body.dateText, 30) || body.date },
             proposer.name, clean(body.device, 64)).catch((e) => console.log("plan push failed", String(e)))
         );
         return json({ ok: true, id });
