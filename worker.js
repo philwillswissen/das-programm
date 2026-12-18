@@ -833,6 +833,7 @@ export default {
         const res = await runNudges(env, db, when, {
           dry: !body.send,
           force: ["start", "push", "last"].includes(body.force) ? body.force : null,
+          only: body.member_id ? Number(body.member_id) : null,
         });
         return json({ ok: true, nudges: res });
       }
@@ -977,7 +978,7 @@ export async function bonusReport(env, db, now, { dry = false } = {}) {
 /* ---------- Motivationsnachrichten ---------- */
 
 // Was jetzt gerade anstünde. `dry` liefert es zurück, ohne zu senden.
-export async function runNudges(env, db, now, { dry = false, force = null } = {}) {
+export async function runNudges(env, db, now, { dry = false, force = null, only = null } = {}) {
   const out = [];
   const settings = await loadSettings(db);
   if (!settings.nudges && !force) return out;
@@ -1018,6 +1019,7 @@ export async function runNudges(env, db, now, { dry = false, force = null } = {}
   };
 
   for (const member of members) {
+    if (only != null && member.id !== only) continue;   // gezielt nur an eine Person
     const devices = subs.filter((x) => x.member_id === member.id);
     if (!devices.length && !dry) continue;
 
