@@ -135,9 +135,9 @@ function suggestion(favs, weather, seed) {
 
   // Ohne Wetterbezug, nur die eigene Sportart.
   const own = (s) => pick([
-    `${cap(s)} wie zuletzt?`,
-    `${cap(s)} stand dir bisher gut.`,
-    `Wie wär's mit ${s}?`,
+    `Wie wär's mit ${s}? Das machst du doch gern.`,
+    `${cap(s)} hat dir bisher gutgetan – wieder mal?`,
+    `Vielleicht ${s}, wie zuletzt? Das tut dir gut.`,
   ], seed);
 
   if (!weather) {
@@ -188,18 +188,18 @@ function opener(kind, ctx, seed) {
 
   if (kind === "last") {
     return pick([
-      `Letzter Tag, ${name}. Noch ${left} ${unit(left)}, sonst sind ${fine} ${currency} weg.`,
-      `Heute oder ${fine} ${currency}: noch ${left} ${unit(left)}.`,
-      `Sonntag. Noch ${left} ${unit(left)} zwischen dir und ${fine} ${currency}.`,
+      `Letzter Tag, ${name}. Noch ${left} ${unit(left)}, sonst sind ${fine} ${currency} weg. Du schaffst das!`,
+      `Heute zählt's, ${name}: noch ${left} ${unit(left)}, dann bleiben die ${fine} ${currency} bei dir. Wir glauben an dich.`,
+      `Sonntag. Noch ${left} ${unit(left)} zwischen dir und ${fine} ${currency} – das kriegst du hin, ${name}.`,
     ], seed);
   }
 
   if (kind === "push" && done <= 0) {
     // Freitag oder Samstag und noch nichts eingetragen.
     const base = [
-      `Noch ${left} ${unit(left)} bis Sonntag, ${name}. Das geht noch.`,
-      `Das Wochenende reicht noch für ${left} ${unit(left)}, ${name}.`,
-      `Noch ${days} Tage, noch ${left} ${unit(left)}. Heute anfangen?`,
+      `Noch ${left} ${unit(left)} bis Sonntag, ${name}. Das schaffst du locker – und danach fühlst du dich richtig gut.`,
+      `Das Wochenende reicht noch gut für ${left} ${unit(left)}, ${name}. Jede Einheit zählt, auch eine kurze.`,
+      `Noch ${days} Tage, noch ${left} ${unit(left)}, ${name}. Der erste Schritt ist der schwerste – heute anfangen?`,
     ];
     if (streak >= 2) base.unshift(`Deine Serie steht bei ${streak} Wochen. Noch ${left} ${unit(left)} bis Sonntag, um sie zu halten.`);
     return pick(base, seed);
@@ -207,18 +207,18 @@ function opener(kind, ctx, seed) {
 
   if (kind === "push") {
     const base = [
-      `${left} ${unit(left)} fehlt noch, ${name} – dann ist die Woche sauber.`,
-      `Fast geschafft: noch ${left} ${unit(left)} in ${days} ${days === 1 ? "Tag" : "Tagen"}.`,
-      `Eine hast du. Noch ${left} und die Woche zählt.`,
+      `Stark, der Anfang ist gemacht, ${name}! Noch ${left} ${unit(left)}, dann ist die Woche sauber.`,
+      `Fast geschafft, ${name}: noch ${left} ${unit(left)} in ${days} ${days === 1 ? "Tag" : "Tagen"}. Du bist auf einem guten Weg.`,
+      `Eine hast du schon – gut gemacht! Noch ${left} und die Woche zählt.`,
     ];
     if (streak >= 3) base.push(`${streak} Wochen am Stück – noch ${left} ${unit(left)}, dann sind es ${streak + 1}.`);
     return pick(base, seed);
   }
 
   const base = [
-    `${required} ${unit(required)}, ${days} Tage. Geht noch locker, ${name}.`,
-    `Diese Woche steht noch die Null, ${name}.`,
-    `Noch ${days} Tage für ${required} ${unit(required)}.`,
+    `${required} ${unit(required)}, ${days} Tage. Geht noch ganz locker, ${name} – du packst das.`,
+    `Diese Woche steht noch die Null, ${name}. Kein Stress, da ist noch viel Zeit.`,
+    `Noch ${days} Tage für ${required} ${unit(required)}, ${name}. Schon eine halbe Stunde bringt dich weiter.`,
   ];
   if (streak >= 2) {
     base.unshift(`🔥 ${streak} Wochen am Stück – und diese Woche noch nichts.`);
