@@ -116,6 +116,16 @@ let dev;
   const social = buildMessage("start", ctx({ aheadOf: "Ben" }), [], null, 4);
   ok(typeof social.body === "string", "Gruppenlage kann einfliessen");
 
+  // Wer nur drinnen trainiert, bekommt an trockenen Tagen nicht Laufen vorgeschlagen.
+  const drinnen = new Set();
+  for (let i = 0; i < 40; i++) drinnen.add(buildMessage("push", ctx({ left: 2 }), ["Pilates", "Krafttraining"], dry, i).body);
+  ok([...drinnen].every((b) => /Pilates/.test(b)), "trocken, aber Pilates-Fan: es bleibt bei Pilates");
+  ok([...drinnen].every((b) => !/Laufen|Radfahren|Spaziergang/.test(b)), "keine fremde Sportart aus der Ersatzliste");
+  const unbekannt = buildMessage("push", ctx({}), ["Fitness Marshall"], wet, 0);
+  ok(/Fitness Marshall/.test(unbekannt.body), "unbekannte eigene Sportart wird bei Regen genommen: „" + unbekannt.body + "“");
+  const draussenNurBeiRegen = buildMessage("push", ctx({}), ["Laufen", "Yoga"], wet, 2);
+  ok(/Yoga/.test(draussenNurBeiRegen.body) && !/Krafttraining|Schwimmen/.test(draussenNurBeiRegen.body), "bei Regen die eigene Drinnen-Sportart: „" + draussenNurBeiRegen.body + "“");
+
   let varied = new Set();
   for (let i = 0; i < 20; i++) varied.add(buildMessage("push", ctx({ left: 1 }), ["Laufen"], dry, i).body);
   ok(varied.size >= 3, varied.size + " verschiedene Formulierungen bei 20 Seeds");

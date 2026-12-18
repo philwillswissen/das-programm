@@ -124,19 +124,24 @@ export function favourites(entries, memberId, today) {
   return [...score.entries()].sort((a, b) => b[1] - a[1]).map(([s]) => s);
 }
 
+// Vorschlag am Ende der Nachricht. Vorgeschlagen wird, was die Person selbst
+// macht: an trockenen Tagen ihre häufigste Sportart, bei Regen oder Schnee die
+// häufigste, die nicht ins Freie gehört. Eine fremde Sportart aus der
+// Ersatzliste kommt nur, wenn ihre Historie nichts Passendes hergibt.
 function suggestion(favs, weather, seed) {
   const today = weather?.[0];
-  const indoorFavs = favs.filter((s) => INDOOR.has(s));
-  const outdoorFavs = favs.filter((s) => OUTDOOR.has(s));
-  const anyFav = favs[0];
-  const take = (list, fallback) => list[0] || (favs.length && !INDOOR.has(anyFav) && !OUTDOOR.has(anyFav) ? anyFav : pick(fallback, seed));
+  const top = favs[0];
+  const inside = favs.find((s) => !OUTDOOR.has(s));
+
+  // Ohne Wetterbezug, nur die eigene Sportart.
+  const own = (s) => pick([
+    `${cap(s)} wie zuletzt?`,
+    `${cap(s)} stand dir bisher gut.`,
+    `Wie wär's mit ${s}?`,
+  ], seed);
 
   if (!weather) {
-    if (anyFav) return pick([
-      `${cap(anyFav)} wie zuletzt?`,
-      `${cap(anyFav)} stand dir bisher gut.`,
-      `Wie wär's mit ${anyFav}?`,
-    ], seed);
+    if (top) return own(top);
     return pick([
       "Schon 30 Minuten zählen.",
       "Ein zügiger Spaziergang zählt auch.",
@@ -145,27 +150,29 @@ function suggestion(favs, weather, seed) {
   }
 
   if (isSnow(today)) {
-    const s = take(indoorFavs, FALLBACK_INDOOR);
+    const s = inside || pick(FALLBACK_INDOOR, seed);
     return `Draußen Schnee bei ${today.temp}° – ${s} geht trotzdem.`;
   }
 
   if (isWet(today)) {
     const dry = weather.slice(1).find((d) => !isWet(d));
-    const inside = take(indoorFavs, FALLBACK_INDOOR);
-    if (dry && outdoorFavs.length) {
+    const drinnen = inside || pick(FALLBACK_INDOOR, seed);
+    if (dry && OUTDOOR.has(top)) {
       const day = DOW_DE[new Date(dry.date + "T12:00:00Z").getUTCDay()];
       return pick([
-        `Heute Regen, ${day} trocken: ${outdoorFavs[0]} dann – oder heute ${inside}.`,
-        `Heute nass, ${day} bei ${dry.temp}° trocken. Oder du nimmst ${inside}.`,
+        `Heute Regen, ${day} trocken: ${top} dann – oder heute ${drinnen}.`,
+        `Heute nass, ${day} bei ${dry.temp}° trocken. Oder du nimmst ${drinnen}.`,
       ], seed);
     }
     return pick([
-      `Draußen regnet's, drinnen nicht: ${inside}?`,
-      `Regen heute. ${inside} macht das wett.`,
+      `Draußen regnet's, drinnen nicht: ${drinnen}?`,
+      `Regen heute. ${drinnen} macht das wett.`,
     ], seed);
   }
 
-  const out = take(outdoorFavs, FALLBACK_OUTDOOR);
+  // Trocken: wer sonst drinnen trainiert, bekommt kein Laufen untergeschoben.
+  if (top && !OUTDOOR.has(top)) return own(top);
+  const out = top || pick(FALLBACK_OUTDOOR, seed);
   if (today.temp >= 22) return `${today.temp}° und trocken – ${out} wäre genau richtig.`;
   if (today.temp <= 4) return `${today.temp}°, aber trocken. ${cap(out)} und du bist warm.`;
   return pick([
