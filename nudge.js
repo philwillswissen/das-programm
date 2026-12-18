@@ -124,19 +124,24 @@ export function favourites(entries, memberId, today) {
   return [...score.entries()].sort((a, b) => b[1] - a[1]).map(([s]) => s);
 }
 
+// Vorschlag am Ende der Nachricht. Vorgeschlagen wird, was die Person selbst
+// macht: an trockenen Tagen ihre häufigste Sportart, bei Regen oder Schnee die
+// häufigste, die nicht ins Freie gehört. Eine fremde Sportart aus der
+// Ersatzliste kommt nur, wenn ihre Historie nichts Passendes hergibt.
 function suggestion(favs, weather, seed) {
   const today = weather?.[0];
-  const indoorFavs = favs.filter((s) => INDOOR.has(s));
-  const outdoorFavs = favs.filter((s) => OUTDOOR.has(s));
-  const anyFav = favs[0];
-  const take = (list, fallback) => list[0] || (favs.length && !INDOOR.has(anyFav) && !OUTDOOR.has(anyFav) ? anyFav : pick(fallback, seed));
+  const top = favs[0];
+  const inside = favs.find((s) => !OUTDOOR.has(s));
+
+  // Ohne Wetterbezug, nur die eigene Sportart.
+  const own = (s) => pick([
+    `Wie wär's mit ${s}? Das machst du doch gern.`,
+    `${cap(s)} hat dir bisher gutgetan – wieder mal?`,
+    `Vielleicht ${s}, wie zuletzt? Das tut dir gut.`,
+  ], seed);
 
   if (!weather) {
-    if (anyFav) return pick([
-      `${cap(anyFav)} wie zuletzt?`,
-      `${cap(anyFav)} stand dir bisher gut.`,
-      `Wie wär's mit ${anyFav}?`,
-    ], seed);
+    if (top) return own(top);
     return pick([
       "Schon 30 Minuten zählen.",
       "Ein zügiger Spaziergang zählt auch.",
@@ -145,27 +150,29 @@ function suggestion(favs, weather, seed) {
   }
 
   if (isSnow(today)) {
-    const s = take(indoorFavs, FALLBACK_INDOOR);
+    const s = inside || pick(FALLBACK_INDOOR, seed);
     return `Draußen Schnee bei ${today.temp}° – ${s} geht trotzdem.`;
   }
 
   if (isWet(today)) {
     const dry = weather.slice(1).find((d) => !isWet(d));
-    const inside = take(indoorFavs, FALLBACK_INDOOR);
-    if (dry && outdoorFavs.length) {
+    const drinnen = inside || pick(FALLBACK_INDOOR, seed);
+    if (dry && OUTDOOR.has(top)) {
       const day = DOW_DE[new Date(dry.date + "T12:00:00Z").getUTCDay()];
       return pick([
-        `Heute Regen, ${day} trocken: ${outdoorFavs[0]} dann – oder heute ${inside}.`,
-        `Heute nass, ${day} bei ${dry.temp}° trocken. Oder du nimmst ${inside}.`,
+        `Heute Regen, ${day} trocken: ${top} dann – oder heute ${drinnen}.`,
+        `Heute nass, ${day} bei ${dry.temp}° trocken. Oder du nimmst ${drinnen}.`,
       ], seed);
     }
     return pick([
-      `Draußen regnet's, drinnen nicht: ${inside}?`,
-      `Regen heute. ${inside} macht das wett.`,
+      `Draußen regnet's, drinnen nicht: ${drinnen}?`,
+      `Regen heute. ${drinnen} macht das wett.`,
     ], seed);
   }
 
-  const out = take(outdoorFavs, FALLBACK_OUTDOOR);
+  // Trocken: wer sonst drinnen trainiert, bekommt kein Laufen untergeschoben.
+  if (top && !OUTDOOR.has(top)) return own(top);
+  const out = top || pick(FALLBACK_OUTDOOR, seed);
   if (today.temp >= 22) return `${today.temp}° und trocken – ${out} wäre genau richtig.`;
   if (today.temp <= 4) return `${today.temp}°, aber trocken. ${cap(out)} und du bist warm.`;
   return pick([
@@ -181,18 +188,18 @@ function opener(kind, ctx, seed) {
 
   if (kind === "last") {
     return pick([
-      `Letzter Tag, ${name}. Noch ${left} ${unit(left)}, sonst sind ${fine} ${currency} weg.`,
-      `Heute oder ${fine} ${currency}: noch ${left} ${unit(left)}.`,
-      `Sonntag. Noch ${left} ${unit(left)} zwischen dir und ${fine} ${currency}.`,
+      `Letzter Tag, ${name}. Noch ${left} ${unit(left)}, sonst sind ${fine} ${currency} weg. Du schaffst das!`,
+      `Heute zählt's, ${name}: noch ${left} ${unit(left)}, dann bleiben die ${fine} ${currency} bei dir. Wir glauben an dich.`,
+      `Sonntag. Noch ${left} ${unit(left)} zwischen dir und ${fine} ${currency} – das kriegst du hin, ${name}.`,
     ], seed);
   }
 
   if (kind === "push" && done <= 0) {
     // Freitag oder Samstag und noch nichts eingetragen.
     const base = [
-      `Noch ${left} ${unit(left)} bis Sonntag, ${name}. Das geht noch.`,
-      `Das Wochenende reicht noch für ${left} ${unit(left)}, ${name}.`,
-      `Noch ${days} Tage, noch ${left} ${unit(left)}. Heute anfangen?`,
+      `Noch ${left} ${unit(left)} bis Sonntag, ${name}. Das schaffst du locker – und danach fühlst du dich richtig gut.`,
+      `Das Wochenende reicht noch gut für ${left} ${unit(left)}, ${name}. Jede Einheit zählt, auch eine kurze.`,
+      `Noch ${days} Tage, noch ${left} ${unit(left)}, ${name}. Der erste Schritt ist der schwerste – heute anfangen?`,
     ];
     if (streak >= 2) base.unshift(`Deine Serie steht bei ${streak} Wochen. Noch ${left} ${unit(left)} bis Sonntag, um sie zu halten.`);
     return pick(base, seed);
@@ -200,18 +207,18 @@ function opener(kind, ctx, seed) {
 
   if (kind === "push") {
     const base = [
-      `${left} ${unit(left)} fehlt noch, ${name} – dann ist die Woche sauber.`,
-      `Fast geschafft: noch ${left} ${unit(left)} in ${days} ${days === 1 ? "Tag" : "Tagen"}.`,
-      `Eine hast du. Noch ${left} und die Woche zählt.`,
+      `Stark, der Anfang ist gemacht, ${name}! Noch ${left} ${unit(left)}, dann ist die Woche sauber.`,
+      `Fast geschafft, ${name}: noch ${left} ${unit(left)} in ${days} ${days === 1 ? "Tag" : "Tagen"}. Du bist auf einem guten Weg.`,
+      `Eine hast du schon – gut gemacht! Noch ${left} und die Woche zählt.`,
     ];
     if (streak >= 3) base.push(`${streak} Wochen am Stück – noch ${left} ${unit(left)}, dann sind es ${streak + 1}.`);
     return pick(base, seed);
   }
 
   const base = [
-    `${required} ${unit(required)}, ${days} Tage. Geht noch locker, ${name}.`,
-    `Diese Woche steht noch die Null, ${name}.`,
-    `Noch ${days} Tage für ${required} ${unit(required)}.`,
+    `${required} ${unit(required)}, ${days} Tage. Geht noch ganz locker, ${name} – du packst das.`,
+    `Diese Woche steht noch die Null, ${name}. Kein Stress, da ist noch viel Zeit.`,
+    `Noch ${days} Tage für ${required} ${unit(required)}, ${name}. Schon eine halbe Stunde bringt dich weiter.`,
   ];
   if (streak >= 2) {
     base.unshift(`🔥 ${streak} Wochen am Stück – und diese Woche noch nichts.`);
