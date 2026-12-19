@@ -285,6 +285,9 @@ const api = (p, method = "GET", body) =>
   ok(feedTx.includes("18,00 km") && feedTx.includes("140 bpm"), "zeigt die Werte aus der hochgeladenen Datei");
   ok((await page.$$("img.ph")).length >= 1, "zeigt das hochgeladene Bild");
   ok((await page.$$(".post .av")).length >= 5, "jeder Eintrag hat ein Namenskuerzel");
+  const ohneDatum = await page.$$eval(".post:not(.plan) .who .sub:first-of-type", els => els.filter(e => !/^(Heute|Gestern|Vorgestern|Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag|[A-Z][a-z], \d)/.test(e.textContent.trim())).length);
+  ok((await page.$$(".post:not(.plan) .who .sub")).length === (await page.$$(".post:not(.plan)")).length && ohneDatum === 0,
+     "jeder Eintrag zeigt sein Datum, auch wenn die Tagesüberschrift weggescrollt ist");
 
   console.log("\n== Einstellungen ==");
   await go("set/gruppe", "#req");

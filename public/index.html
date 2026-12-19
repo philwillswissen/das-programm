@@ -1142,7 +1142,7 @@ function viewFeed() {
   return planCards() + filterBar(sportsInFeed) + leer + days.map(d => `<div class="day">${relDay(d.date)}</div>` + d.items.map(e => {
     if (e.isEvent) {
       const who = D.members.find(m => m.id === e.member_id);
-      return `<div class="post plan"><div class="act">✨ <b>Guthaben</b> <span class="sub">für ${esc(who.name)}</span></div>
+      return `<div class="post plan"><div class="act">✨ <b>Guthaben</b> <span class="sub">für ${esc(who.name)} · ${relDay(e.date)}</span></div>
         <div class="sub" style="margin-top:3px">${esc(e.text)}</div></div>`;
     }
     const names = e.crew.map(nameOf);
@@ -1151,7 +1151,7 @@ function viewFeed() {
     return `<div class="post">
       <div class="who">${names.length > 1 ? avStack(e.crew) : av(e.crew[0])}
         <div style="flex:1;min-width:0"><b>${esc(n)}</b>${e.crew.includes(me) ? ' <span class="chip">du</span>' : ""}
-          ${names.length > 1 ? '<div class="sub">zusammen unterwegs</div>' : ""}</div>
+          <div class="sub">${relDay(e.date)}${names.length > 1 ? " · zusammen unterwegs" : ""}</div></div>
         <button class="x more-btn" onclick="postMenu(${e.id})" title="Aktionen" aria-label="Aktionen">\u22EF</button></div>
       <div class="act">${e.kind === "sick"
         ? "🤒 Krankmeldung (" + (e.units || 1) + " " + ((e.units || 1) === 1 ? "Einheit" : "Einheiten") + ")"
