@@ -235,6 +235,8 @@ details.more[open] summary::after{content:" \25B4"}
 .cmtlist .sure .warn{background:var(--bad);color:#fff}
 .plan{border:1.5px dashed var(--acc);background:var(--card)}
 .plan .when{font-weight:700}
+.plan .pwho{margin-top:4px}
+.plan .social{flex-wrap:wrap}
 .feedbar{display:flex;justify-content:space-between;align-items:center;margin:-4px 0 10px;gap:8px}
 .feedbar button{width:auto;background:transparent;color:var(--mut);border:0;font-weight:600;font-size:14px;padding:4px 2px;margin:0;min-height:36px}
 .feedbar button.pl{color:var(--acct)}
@@ -1234,12 +1236,12 @@ function openComments(key) {
 function paintComments() {
   const box = $("#cmtList");
   if (!box || commentsFor == null) return;
-  const cs = commentsOf(commentsFor);
+  const cs = commentsFor.plan ? planCommentsOf(commentsFor.plan) : commentsOf(commentsFor);
   box.innerHTML = cs.length ? cs.map(c => `<div class="cmt"><div>${cmtHtml(c)}
       ${cmtAsk === c.id ? `<div class="sure"><button class="warn" onclick="delComment(${c.id})">Löschen</button>
         <button class="ghost" onclick="cmtAsk=null;paintComments()">Behalten</button></div>` : ""}</div>
       ${c.member_id === me && cmtAsk !== c.id ? `<button class="x" onclick="cmtAsk=${c.id};paintComments()" title="Kommentar löschen" aria-label="Kommentar löschen">✕</button>` : ""}</div>`).join("")
-    : `<div class="sub">Noch keine Kommentare. Sag als Erstes was dazu.</div>`;
+    : `<div class="sub">${commentsFor.plan ? "Noch keine Kommentare. Frag nach oder schlag eine andere Zeit vor." : "Noch keine Kommentare. Sag als Erstes was dazu."}</div>`;
 }
 const sendComment = guard(async () => {
   const field = $("#cmtText"), btn = $("#cmtSend");
@@ -1247,15 +1249,25 @@ const sendComment = guard(async () => {
   if (!text) return field?.focus();
   if (btn) btn.disabled = true;
   try {
-    const r = await api(`entry/${commentsFor}/comment`, "POST", { member_id: me, text, device }).then(r => r.json());
-    (D.comments || (D.comments = [])).push({ id: r.id, entry_id: r.entry_id, member_id: me, text, created: new Date().toISOString() });
+    if (commentsFor.plan) {
+      const r = await api(`plan/${commentsFor.plan}/comment`, "POST", { member_id: me, text, device }).then(r => r.json());
+      (D.planComments || (D.planComments = [])).push({ id: r.id, plan_id: r.plan_id, member_id: me, text, created: new Date().toISOString() });
+    } else {
+      const r = await api(`entry/${commentsFor}/comment`, "POST", { member_id: me, text, device }).then(r => r.json());
+      (D.comments || (D.comments = [])).push({ id: r.id, entry_id: r.entry_id, member_id: me, text, created: new Date().toISOString() });
+    }
     field.value = "";
     paintComments(); render();
   } finally { if (btn) btn.disabled = false; }
 });
 const delComment = guard(async id => {
-  await api("comment/" + id, "DELETE");
-  D.comments = (D.comments || []).filter(c => c.id !== id);
+  if (commentsFor.plan) {
+    await api("plan-comment/" + id, "DELETE");
+    D.planComments = (D.planComments || []).filter(c => c.id !== id);
+  } else {
+    await api("comment/" + id, "DELETE");
+    D.comments = (D.comments || []).filter(c => c.id !== id);
+  }
   cmtAsk = null; paintComments(); render();
 });
 
@@ -1392,17 +1404,25 @@ function planCards() {
     <button class="ghost" onclick="planOpen=false;render()">Abbrechen</button></div>` : "";
 
   const list = plans.map(p => {
-    const joined = p.joined || [];
-    const inIt = joined.includes(me);
-    const names = joined.map(nameOf);
-    return `<div class="card plan">
+    const joined = p.joined || [], declined = p.declined || [];
+    const mine = joined.includes(me) ? "yes" : declined.includes(me) ? "no" : null;
+    const cs = planCommentsOf(p.id);
+    const people = ids => ids.map(id => av(id, "xs") + esc(nameOf(id))).join(", ");
+    // Antippen der gewählten Antwort nimmt sie zurück.
+    const btn = (status, label, aria) => `<button class="${mine === status ? "on" : ""}" aria-pressed="${mine === status}"
+        onclick="answerPlan(${p.id}, ${mine === status ? "null" : `'${status}'`})" aria-label="${aria}">${label}</button>`;
+    const last = cs.slice(-2);
+    return `<div class="card plan" data-plan="${p.id}">
       <div class="flex"><div><div class="when">${sportIcon(p.sport)} ${esc(p.sport || "Gemeinsame Einheit")}</div>
         <div class="sub">${relDay(p.date)}${p.time ? ", " + esc(p.time) + " Uhr" : ""} · von ${esc(nameOf(p.member_id))}</div></div>
-        ${p.member_id === me ? `<button class="x" onclick="delPlan(${p.id})">✕</button>` : ""}</div>
+        ${p.member_id === me ? `<button class="x" onclick="delPlan(${p.id})" aria-label="Vorschlag zurücknehmen">✕</button>` : ""}</div>
       ${p.note ? `<div class="sub" style="margin-top:4px">${esc(p.note)}</div>` : ""}
-      <div class="flex" style="margin-top:8px"><div class="sub">${names.length ? "Dabei: " + joined.map(id => av(id, "xs") + esc(nameOf(id))).join(", ") : "Noch niemand dabei."}</div>
-      ${me ? `<button class="s${inIt ? "" : " go"}" onclick="joinPlan(${p.id}, ${inIt})">
-        ${inIt ? "Doch nicht" : "Bin dabei"}</button>` : ""}</div></div>`;
+      <div class="sub pwho" style="margin-top:8px">${joined.length ? "Dabei: " + people(joined) : "Noch niemand dabei."}</div>
+      ${declined.length ? `<div class="sub pwho">Abgesagt: ${people(declined)}</div>` : ""}
+      <div class="social">${me && p.member_id !== me ? btn("yes", "🙌 Dabei", "Bin dabei") + btn("no", "Kann nicht", "Kann nicht") : ""}
+        <button onclick="openPlanTalk(${p.id})" aria-label="Kommentieren${cs.length ? ", " + cs.length + " Kommentare" : ""}">💬 <span>${cs.length ? cs.length : "Frage"}</span></button></div>
+      ${cs.length ? `<div class="cmts">${last.map(c => `<div class="cmt">${cmtHtml(c)}</div>`).join("")}
+        ${cs.length > 2 ? `<button class="link" onclick="openPlanTalk(${p.id})">Alle ${cs.length} Kommentare</button>` : ""}</div>` : ""}</div>`;
   }).join("");
 
   // Der Knopf zum Vorschlagen steht in der Leiste darunter (filterBar).
@@ -1421,10 +1441,30 @@ const savePlan = guard(async () => {
   toast("Vorgeschlagen.");
   await load();
 });
-const joinPlan = guard(async (id, leave) => {
-  await api("plan/" + id + "/join", "POST", { member_id: me, leave });
+const planCommentsOf = id => (D.planComments || []).filter(c => c.plan_id === id);
+const answerPlan = guard(async (id, status) => {
+  if (!me) return toast("Erst auswählen, wer du bist (Mehr → Ich und dieses Gerät).");
+  await api("plan/" + id + "/join", "POST", { member_id: me, status, device });
+  if (status === "yes") toast("Du bist dabei – die anderen wissen Bescheid.");
+  else if (status === "no") toast("Abgesagt. Wer dabei ist, erfährt es.");
   await load();
 });
+// Rückfragen zu einem Vorschlag: dasselbe Fenster wie bei Einheiten.
+function openPlanTalk(id) {
+  const p = (D.plans || []).find(x => x.id === id);
+  if (!p) return toast("Vorschlag nicht gefunden.");
+  commentsFor = { plan: id }; cmtAsk = null;
+  openSheet(`<h3>${sportIcon(p.sport)} ${esc(p.sport || "Gemeinsame Einheit")}</h3>
+    <div class="sub">${relDay(p.date)}${p.time ? ", " + esc(p.time) + " Uhr" : ""} · Vorschlag von ${esc(nameOfId(p.member_id))}</div>
+    <div class="cmtlist" id="cmtList"></div>
+    ${me ? `<label for="cmtText">Dein Kommentar</label>
+      <textarea id="cmtText" maxlength="500" placeholder="z. B. Geht auch eine Stunde später?"></textarea>
+      <button id="cmtSend" onclick="sendComment()">Senden</button>`
+      : `<div class="sub" style="margin:10px 0">Zum Kommentieren erst auswählen, wer du bist (Mehr → Ich und dieses Gerät).</div>`}
+    <button class="ghost" onclick="closeSheet()">Schließen</button>`);
+  paintComments();
+  setTimeout(() => $("#cmtText")?.focus(), 350);
+}
 const delPlan = guard(async id => {
   if (!await ask("Vorschlag zurücknehmen?", "<p>Der Vorschlag verschwindet für alle aus dem Feed.</p>", "Zurücknehmen")) return;
   await api("plan/" + id, "DELETE");

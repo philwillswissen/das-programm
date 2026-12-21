@@ -386,3 +386,56 @@ export function commentMessage({ who, text, sport, kind, crew = 1, mine = false,
     body: t.length > 140 ? t.slice(0, 139) + "…" : t,
   };
 }
+
+/* ---------- Vorschläge für gemeinsame Einheiten ---------- */
+
+/**
+ * Wann ein Vorschlag stattfindet, in Worten: "heute um 18:00",
+ * "morgen", "am Mittwoch", "am 24.12. um 9:30". today ist das lokale Datum.
+ */
+export function whenText(date, today, time) {
+  const days = Math.round((Date.parse(date + "T00:00:00Z") - Date.parse(today + "T00:00:00Z")) / 864e5);
+  let day;
+  if (days === 0) day = "heute";
+  else if (days === 1) day = "morgen";
+  else if (days === 2) day = "übermorgen";
+  else if (days > 2 && days < 7) day = "am " + DOW_DE[new Date(date + "T12:00:00Z").getUTCDay()];
+  else { const [, m, d] = date.split("-"); day = `am ${Number(d)}.${Number(m)}.`; }
+  return time ? `${day} um ${time}` : day;
+}
+
+/**
+ * Push, wenn jemand auf einen Vorschlag antwortet: zusagt oder absagt.
+ *
+ * @param yes      true = dabei, false = abgesagt
+ * @param when     whenText(...)
+ * @param mine     hat der Empfänger selbst vorgeschlagen?
+ * @param proposer Name der Person, die vorgeschlagen hat
+ * @param going    Namen aller, die jetzt dabei sind, ohne den Empfänger
+ * @param youIn    ist der Empfänger selbst dabei?
+ */
+export function planReplyMessage({ who, yes, sport, when, mine = false, proposer = "", going = [], youIn = false }) {
+  const was = `${sport || "Gemeinsame Einheit"} ${when}`;
+  const head = mine ? `Zu deinem Vorschlag: ${was}.` : `${was}${proposer ? ` (Vorschlag von ${proposer})` : ""}.`;
+  const dabei = [...(youIn ? ["du"] : []), ...going];
+  if (yes) return { title: `🙌 ${who} ist dabei`, body: `${head} Jetzt dabei: ${nameList(dabei, 5)}.` };
+  return {
+    title: `${who} sagt ab`,
+    body: `${head} ${dabei.length ? `Noch dabei: ${nameList(dabei, 5)}.` : "Gerade ist niemand mehr dabei."}`,
+  };
+}
+
+/**
+ * Push zu einer Rückfrage oder Antwort unter einem Vorschlag.
+ * Der Titel sagt, wer zu welchem Vorschlag schreibt, der Text ist der Kommentar.
+ */
+export function planCommentMessage({ who, text, sport, when, mine = false, proposer = "" }) {
+  const zusatz = sport ? ` (${sport})` : "";
+  const head = mine
+    ? `💬 ${who} zu deinem Vorschlag${zusatz}`
+    : who === proposer || !proposer
+      ? `💬 ${who} zu ${sport || "der gemeinsamen Einheit"} ${when}`
+      : `💬 ${who} zu ${genitive(proposer)} Vorschlag${zusatz}`;
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  return { title: head, body: t.length > 140 ? t.slice(0, 139) + "…" : t };
+}
