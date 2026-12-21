@@ -386,3 +386,65 @@ export function commentMessage({ who, text, sport, kind, crew = 1, mine = false,
     body: t.length > 140 ? t.slice(0, 139) + "…" : t,
   };
 }
+
+/* ---------- Vorschläge für gemeinsame Einheiten ---------- */
+
+/**
+ * Wann ein Vorschlag stattfindet, in Worten: "heute um 18:00",
+ * "morgen", "am Mittwoch", "am 24.12. um 9:30". today ist das lokale Datum.
+ */
+export function whenText(date, today, time) {
+  const days = Math.round((Date.parse(date + "T00:00:00Z") - Date.parse(today + "T00:00:00Z")) / 864e5);
+  let day;
+  if (days === 0) day = "heute";
+  else if (days === 1) day = "morgen";
+  else if (days === 2) day = "übermorgen";
+  else if (days > 2 && days < 7) day = "am " + DOW_DE[new Date(date + "T12:00:00Z").getUTCDay()];
+  else { const [, m, d] = date.split("-"); day = `am ${Number(d)}.${Number(m)}.`; }
+  return time ? `${day} um ${time}` : day;
+}
+
+/**
+ * Push, wenn sich der Stand eines Vorschlags ändert: jemand sagt zu, sagt ab
+ * (auch „doch nicht“ nach einer Zusage) oder nimmt eine Absage zurück.
+ *
+ * @param state    "yes" = dabei, "no" = abgesagt, "open" = Absage zurückgenommen
+ * @param when     whenText(...)
+ * @param mine     hat der Empfänger selbst vorgeschlagen?
+ * @param proposer Name der Person, die vorgeschlagen hat
+ * @param going    Namen aller, die jetzt dabei sind, ohne den Empfänger
+ * @param youIn    ist der Empfänger selbst dabei?
+ */
+export function planReplyMessage({ who, state, sport, when, mine = false, proposer = "", going = [], youIn = false }) {
+  const was = `${sport || "Gemeinsame Einheit"} ${when}`;
+  const head = mine ? `Zu deinem Vorschlag: ${was}.` : `${was}${proposer ? ` (Vorschlag von ${proposer})` : ""}.`;
+  const dabei = [...(youIn ? ["du"] : []), ...going];
+  const stand = dabei.length ? `${state === "yes" ? "Jetzt" : "Noch"} dabei: ${nameList(dabei, 5)}.` : "Gerade ist niemand dabei.";
+  const title = state === "yes" ? `🙌 ${who} ist dabei` : state === "no" ? `${who} sagt ab` : `${who} hat die Absage zurückgenommen`;
+  return { title, body: `${head} ${stand}` };
+}
+
+/**
+ * Push, wenn ein Vorschlag zurückgenommen wird.
+ */
+export function planCancelMessage({ who, sport, when, youIn = false }) {
+  return {
+    title: `${who} streicht ${sport || "die gemeinsame Einheit"}`,
+    body: `${sport || "Gemeinsame Einheit"} ${when} findet nicht statt.${youIn ? " Du warst dabei." : ""}`,
+  };
+}
+
+/**
+ * Push zu einer Rückfrage oder Antwort unter einem Vorschlag.
+ * Der Titel sagt, wer zu welchem Vorschlag schreibt, der Text ist der Kommentar.
+ */
+export function planCommentMessage({ who, text, sport, when, mine = false, proposer = "" }) {
+  const zusatz = sport ? ` (${sport})` : "";
+  const head = mine
+    ? `💬 ${who} zu deinem Vorschlag${zusatz}`
+    : who === proposer || !proposer
+      ? `💬 ${who} zu ${sport || "der gemeinsamen Einheit"} ${when}`
+      : `💬 ${who} zu ${genitive(proposer)} Vorschlag${zusatz}`;
+  const t = String(text || "").replace(/\s+/g, " ").trim();
+  return { title: head, body: t.length > 140 ? t.slice(0, 139) + "…" : t };
+}

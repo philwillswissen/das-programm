@@ -33,6 +33,9 @@ export const SCHEMA = [
   // Geloeschte Importe: wer eine uebernommene Einheit loescht, will sie nicht
   // beim naechsten Abgleich zurueck. Der Import ueberspringt diese Kennungen.
   "CREATE TABLE IF NOT EXISTS dropped(ext_id TEXT PRIMARY KEY, deleted TEXT)",
+  // Rueckfragen und Antworten zu einem Vorschlag fuer eine gemeinsame Einheit
+  "CREATE TABLE IF NOT EXISTS plan_comments(id INTEGER PRIMARY KEY AUTOINCREMENT, plan_id INTEGER NOT NULL, member_id INTEGER NOT NULL, text TEXT NOT NULL, created TEXT)",
+  "CREATE INDEX IF NOT EXISTS idx_plan_comments ON plan_comments(plan_id, id)",
 ];
 
 // Nachträgliche Spalten: SQLite kennt kein ADD COLUMN IF NOT EXISTS,
@@ -51,6 +54,9 @@ export const ALTERS = [
   // Kennung aus seinem Inhalt, die in der Bildadresse steht.
   "ALTER TABLE members ADD COLUMN avatar TEXT",
   "ALTER TABLE members ADD COLUMN avatar_v TEXT",
+  // Antwort auf einen Vorschlag: yes = dabei, no = abgesagt (leer = yes, so
+  // bleiben die Zusagen von vorher gueltig)
+  "ALTER TABLE plan_joins ADD COLUMN status TEXT",
   "CREATE UNIQUE INDEX IF NOT EXISTS idx_entries_ext ON entries(ext_id) WHERE ext_id IS NOT NULL",
 ];
 

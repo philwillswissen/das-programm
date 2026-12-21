@@ -1,5 +1,5 @@
 import { sendPush } from "./push.js";
-import { localParts, slotFor, favourites, buildMessage, entryMessage, geocode, forecast, behindHint, kudosMessage, commentMessage } from "./nudge.js";
+import { localParts, slotFor, favourites, buildMessage, entryMessage, geocode, forecast, behindHint, kudosMessage, commentMessage, whenText, planReplyMessage, planCancelMessage, planCommentMessage } from "./nudge.js";
 import { settle, weekOf } from "./stats.js";
 import * as icu from "./icu.js";
 import { report } from "./report.js";
@@ -278,6 +278,56 @@ async function notifyPlan(env, db, plan, proposer, fromDevice) {
   }));
 }
 
+// Wer zu- oder abgesagt hat und wer vorgeschlagen hat, mit Namen.
+async function planPeople(db, plan) {
+  const { results } = await db.prepare("SELECT id,name FROM members").all();
+  const name = (id) => results.find((r) => r.id === id)?.name || "";
+  const { results: joins } = await db.prepare("SELECT member_id,status FROM plan_joins WHERE plan_id=? ORDER BY rowid").bind(plan.id).all();
+  const going = joins.filter((j) => j.status !== "no").map((j) => j.member_id);
+  const settings = await loadSettings(db);
+  return { all: results.map((r) => r.id), name, going, when: whenText(plan.date, localToday(settings.tz), plan.time) };
+}
+
+// Jede Aenderung am Stand eines Vorschlags erfahren alle anderen, damit
+// jeder weiss, wer gerade dabei ist.
+async function notifyPlanReply(env, db, plan, actorId, state, fromDevice) {
+  const p = await planPeople(db, plan);
+  const to = p.all.filter((id) => id !== actorId);
+  const icon = await iconOf(db, actorId);
+  return pushTo(env, db, to, fromDevice, (rid) => ({
+    ...planReplyMessage({ who: p.name(actorId), state, sport: plan.sport, when: p.when, mine: rid === plan.member_id,
+      proposer: p.name(plan.member_id), going: p.going.filter((id) => id !== rid).map(p.name), youIn: p.going.includes(rid) }),
+    icon, tag: "plan-" + plan.id, url: "/#feed",
+  }));
+}
+
+// Vorschlag gestrichen: alle anderen erfahren es. Laeuft vor dem Loeschen,
+// damit noch bekannt ist, wer dabei war.
+async function notifyPlanCancel(env, db, plan, fromDevice) {
+  const p = await planPeople(db, plan);
+  const icon = await iconOf(db, plan.member_id);
+  return pushTo(env, db, p.all.filter((id) => id !== plan.member_id), fromDevice, (rid) => ({
+    ...planCancelMessage({ who: p.name(plan.member_id), sport: plan.sport, when: p.when, youIn: p.going.includes(rid) }),
+    icon, tag: "plan-" + plan.id, url: "/#feed",
+  }));
+}
+
+// Kommentar: wie bei Einheiten nach der Einstellung fuer Kommentare. "Nur
+// meine" heisst hier: selbst vorgeschlagen, geantwortet oder mitgeredet.
+async function notifyPlanComment(env, db, plan, writer, text, fromDevice) {
+  const p = await planPeople(db, plan);
+  const { results: talkers } = await db.prepare("SELECT DISTINCT member_id FROM plan_comments WHERE plan_id=?").bind(plan.id).all();
+  const { results: answered } = await db.prepare("SELECT member_id FROM plan_joins WHERE plan_id=?").bind(plan.id).all();
+  const involved = [plan.member_id, ...answered.map((a) => a.member_id), ...talkers.map((t) => t.member_id)];
+  const to = await audience(db, "push_comments", writer.id, involved);
+  const icon = await iconOf(db, writer.id);
+  return pushTo(env, db, to, fromDevice, (rid) => ({
+    ...planCommentMessage({ who: writer.name, text, sport: plan.sport, when: p.when, mine: rid === plan.member_id,
+      proposer: p.name(plan.member_id) }),
+    icon, tag: "plan-talk-" + plan.id, url: "/#feed",
+  }));
+}
+
 export default {
   // Alle zwei Minuten (wrangler.toml): Import, dann Anstupser - wer dran ist,
   // entscheidet runNudges anhand der lokalen Zeit und der Tabelle `nudges`.
@@ -335,7 +385,7 @@ export default {
       if (path === "/api/state" && method === "GET") {
         const all = (sql) => db.prepare(sql).all().then((r) => r.results);
         const settings = await loadSettings(db);
-        const [members, entries, expenses, plans, joins, events, links, kudos, comments] = await Promise.all([
+        const [members, entries, expenses, plans, joins, events, links, kudos, comments, planComments] = await Promise.all([
           all("SELECT id,name,joined,(lat IS NOT NULL) AS hasGeo,push_kudos,push_comments,avatar_v FROM members ORDER BY id")
             .then((rows) => rows.map(({ avatar_v, ...m }) => ({ ...m, avatar: avatarUrl({ id: m.id, avatar_v }) }))),
           all(
@@ -343,18 +393,21 @@ export default {
           ),
           all("SELECT id,date,title,amount,member_id FROM expenses ORDER BY date DESC, id DESC"),
           all("SELECT id,member_id,sport,date,time,note FROM plans WHERE date >= date('now','-1 day') ORDER BY date, time"),
-          all("SELECT plan_id,member_id FROM plan_joins"),
+          all("SELECT plan_id,member_id,status FROM plan_joins"),
           all("SELECT id,member_id,date,kind,text FROM events ORDER BY date DESC, id DESC LIMIT 60"),
           all("SELECT member_id,name,last_check,connected FROM links"),
           all("SELECT entry_id,member_id FROM kudos ORDER BY created"),
           all("SELECT id,entry_id,member_id,text,created FROM comments ORDER BY id"),
+          all("SELECT id,plan_id,member_id,text,created FROM plan_comments WHERE plan_id IN (SELECT id FROM plans WHERE date >= date('now','-1 day')) ORDER BY id"),
         ]);
+        const said = (p, yes) => joins.filter((j) => j.plan_id === p.id && (j.status === "no") !== yes).map((j) => j.member_id);
         return json({
           settings,
           members,
           entries,
           expenses,
-          plans: plans.map((p) => ({ ...p, joined: joins.filter((j) => j.plan_id === p.id).map((j) => j.member_id) })),
+          plans: plans.map((p) => ({ ...p, joined: said(p, true), declined: said(p, false) })),
+          planComments,
           events,
           stats: settle({ members, entries, expenses, settings, today: localToday(settings.tz) }),
           links,
@@ -459,7 +512,8 @@ export default {
             db.prepare("DELETE FROM comments WHERE member_id=? OR entry_id IN (SELECT id FROM entries WHERE member_id=?)").bind(m[2], m[2]),
             db.prepare("DELETE FROM entries WHERE member_id=?").bind(m[2]),
             db.prepare("UPDATE subs SET member_id=NULL WHERE member_id=?").bind(m[2]),
-            db.prepare("DELETE FROM plan_joins WHERE member_id=?").bind(m[2]),
+            db.prepare("DELETE FROM plan_joins WHERE member_id=? OR plan_id IN (SELECT id FROM plans WHERE member_id=?)").bind(m[2], m[2]),
+            db.prepare("DELETE FROM plan_comments WHERE member_id=? OR plan_id IN (SELECT id FROM plans WHERE member_id=?)").bind(m[2], m[2]),
             db.prepare("DELETE FROM plans WHERE member_id=?").bind(m[2]),
             db.prepare("DELETE FROM links WHERE member_id=?").bind(m[2]),
             db.prepare("UPDATE expenses SET member_id=NULL WHERE member_id=?").bind(m[2]),
@@ -754,19 +808,62 @@ export default {
         return json({ ok: true, id });
       }
 
+      // Auf einen Vorschlag antworten: status "yes" (dabei), "no" (abgesagt)
+      // oder null (Antwort zuruecknehmen). leave: true ist die alte Form von null.
       if ((m = path.match(/^\/api\/plan\/(\d+)\/join$/)) && method === "POST") {
         const memberId = Number(body.member_id);
         if (!Number.isInteger(memberId)) return json({ error: "Teilnehmer fehlt." }, 400);
-        if (body.leave) await db.prepare("DELETE FROM plan_joins WHERE plan_id=? AND member_id=?").bind(m[1], memberId).run();
-        else await db.prepare("INSERT OR IGNORE INTO plan_joins(plan_id,member_id) VALUES(?,?)").bind(m[1], memberId).run();
-        return json({ ok: true });
+        const status = body.leave ? null : body.status === undefined ? "yes" : body.status;
+        if (![null, "yes", "no"].includes(status)) return json({ error: "Unbekannte Antwort." }, 400);
+        const plan = await db.prepare("SELECT id,member_id,sport,date,time FROM plans WHERE id=?").bind(m[1]).first();
+        if (!plan) return json({ error: "Vorschlag unbekannt." }, 404);
+        const before = await db.prepare("SELECT status FROM plan_joins WHERE plan_id=? AND member_id=?").bind(plan.id, memberId).first();
+        const was = before ? (before.status === "no" ? "no" : "yes") : null;
+        if (status === null) await db.prepare("DELETE FROM plan_joins WHERE plan_id=? AND member_id=?").bind(plan.id, memberId).run();
+        else await db.prepare("INSERT INTO plan_joins(plan_id,member_id,status) VALUES(?,?,?) ON CONFLICT(plan_id,member_id) DO UPDATE SET status=excluded.status")
+          .bind(plan.id, memberId, status).run();
+        // Jede echte Aenderung wird gemeldet. Eine zurueckgenommene Zusage
+        // ("doch nicht") ist eine Absage, eine zurueckgenommene Absage heisst "offen".
+        const state = status || (was === "yes" ? "no" : "open");
+        if (status !== was) ctx.waitUntil(notifyPlanReply(env, db, plan, memberId, state, clean(body.device, 64))
+          .catch((e) => console.log("plan reply push failed", String(e))));
+        return json({ ok: true, status });
       }
 
       if ((m = path.match(/^\/api\/plan\/(\d+)$/)) && method === "DELETE") {
+        const plan = await db.prepare("SELECT id,member_id,sport,date,time FROM plans WHERE id=?").bind(m[1]).first();
+        // Nur kuenftige Vorschlaege melden - aufraeumen alter Eintraege bleibt still.
+        const tz = (await loadSettings(db)).tz;
+        if (plan && plan.date >= localToday(tz)) {
+          // Erst die Pushes vorbereiten, dann loeschen: danach weiss niemand mehr, wer dabei war.
+          await notifyPlanCancel(env, db, plan, null).catch((e) => console.log("plan cancel push failed", String(e)));
+        }
         await db.batch([
           db.prepare("DELETE FROM plans WHERE id=?").bind(m[1]),
           db.prepare("DELETE FROM plan_joins WHERE plan_id=?").bind(m[1]),
+          db.prepare("DELETE FROM plan_comments WHERE plan_id=?").bind(m[1]),
         ]);
+        return json({ ok: true });
+      }
+
+      // Rueckfrage oder Antwort unter einem Vorschlag
+      if ((m = path.match(/^\/api\/plan\/(\d+)\/comment$/)) && method === "POST") {
+        const memberId = Number(body.member_id);
+        const writer = await db.prepare("SELECT id,name FROM members WHERE id=?").bind(memberId).first();
+        if (!writer) return json({ error: "Erst auswählen, wer du bist." }, 400);
+        const text = String(body.text ?? "").replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").trim().slice(0, 500);
+        if (!text) return json({ error: "Kommentar ist leer." }, 400);
+        const plan = await db.prepare("SELECT id,member_id,sport,date,time FROM plans WHERE id=?").bind(m[1]).first();
+        if (!plan) return json({ error: "Vorschlag unbekannt." }, 404);
+        const res = await db.prepare("INSERT INTO plan_comments(plan_id,member_id,text,created) VALUES(?,?,?,?)")
+          .bind(plan.id, memberId, text, new Date().toISOString()).run();
+        ctx.waitUntil(notifyPlanComment(env, db, plan, writer, text, clean(body.device, 64))
+          .catch((e) => console.log("plan comment push failed", String(e))));
+        return json({ ok: true, id: res.meta?.last_row_id, plan_id: plan.id });
+      }
+
+      if ((m = path.match(/^\/api\/plan-comment\/(\d+)$/)) && method === "DELETE") {
+        await db.prepare("DELETE FROM plan_comments WHERE id=?").bind(m[1]).run();
         return json({ ok: true });
       }
 

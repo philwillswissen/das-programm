@@ -158,12 +158,120 @@ const plus = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   ok(st.plans.find((p) => p.id === plan.data.id).joined.length === 3, "weitere können zusagen");
   await api("plan/" + plan.data.id + "/join", "POST", { member_id: ben, leave: true });
   st = (await api("state")).data;
-  ok(st.plans.find((p) => p.id === plan.data.id).joined.length === 2, "und wieder absagen");
+  ok(st.plans.find((p) => p.id === plan.data.id).joined.length === 2, "und die Zusage wieder zurücknehmen");
+
+  console.log("\n== Zusagen, Absagen, Rückfragen ==");
+  const pid = plan.data.id;
+  const pushesTo = async (who, dev) => Promise.all(received.filter((r) => r.path === "/" + who).map((r) => decrypt(dev, r.body)));
+  // Ben sagt zu: Chris (hat vorgeschlagen) und Dani erfahren es, Ben selbst nicht.
+  received.length = 0;
+  let r = await api("plan/" + pid + "/join", "POST", { member_id: ben, status: "yes", device: "dBen" });
+  ok(r.status === 200 && r.data.status === "yes", "Zusage mit status: yes");
+  await sleep(1500);
+  const [toChris] = await pushesTo("chris", dChris), [toDani] = await pushesTo("dani", dDani);
+  ok(toChris && /Ben ist dabei/.test(toChris.title) && /deinem Vorschlag/.test(toChris.body),
+     "wer vorgeschlagen hat, erfährt von der Zusage: „" + (toChris && toChris.title + " – " + toChris.body) + "“");
+  ok(toDani && /Ben ist dabei/.test(toDani.title) && /Vorschlag von Chris/.test(toDani.body) && /Jetzt dabei:/.test(toDani.body),
+     "die anderen auch, mit allen, die dabei sind: „" + (toDani && toDani.body) + "“");
+  ok(toDani && toDani.tag === "plan-" + pid, "Push ersetzt den zum selben Vorschlag (tag)");
+  ok(!received.some((r) => r.path === "/ben"), "wer zusagt, bekommt selbst nichts");
+
+  // Noch einmal zusagen ändert nichts und pusht nicht.
+  received.length = 0;
+  await api("plan/" + pid + "/join", "POST", { member_id: ben, status: "yes", device: "dBen" });
+  await sleep(1000);
+  ok(received.length === 0, "doppelte Zusage pusht nicht noch einmal");
+
+  // Dani sagt ab, ohne vorher zugesagt zu haben: nur Chris und wer dabei ist, erfährt es.
+  received.length = 0;
+  r = await api("plan/" + pid + "/join", "POST", { member_id: dani, status: "no", device: "dDani" });
+  ok(r.status === 200 && r.data.status === "no", "Absage mit status: no");
+  await sleep(1500);
+  const [noChris] = await pushesTo("chris", dChris), [noBen] = await pushesTo("ben", dBen);
+  ok(noChris && /Dani sagt ab/.test(noChris.title) && /Noch dabei: du/.test(noChris.body),
+     "Absage geht an die, die dabei sind: „" + (noChris && noChris.title + " – " + noChris.body) + "“");
+  ok(!!noBen, "auch an Ben, der zugesagt hat");
+  ok(!received.some((r) => r.path === "/dani"), "wer absagt, bekommt selbst nichts");
+  st = (await api("state")).data;
+  let pp = st.plans.find((p) => p.id === pid);
+  ok(pp.declined.includes(dani) && !pp.joined.includes(dani), "Absage steht im Zustand unter declined");
+
+  // Ben wechselt von Zusage zu Absage.
+  await api("plan/" + pid + "/join", "POST", { member_id: ben, status: "no", device: "dBen" });
+  st = (await api("state")).data; pp = st.plans.find((p) => p.id === pid);
+  ok(pp.declined.includes(ben) && !pp.joined.includes(ben), "von Zusage auf Absage wechseln");
+  // und nimmt die Antwort zurück: kein Push
+  received.length = 0;
+  await api("plan/" + pid + "/join", "POST", { member_id: ben, status: null, device: "dBen" });
+  await sleep(1000);
+  st = (await api("state")).data; pp = st.plans.find((p) => p.id === pid);
+  ok(!pp.declined.includes(ben) && !pp.joined.includes(ben), "Antwort zurücknehmen");
+  ok(received.length > 0, "auch das Zurücknehmen einer Antwort wird gemeldet");
+  // Zusage zurücknehmen ("doch nicht") ist eine Absage und wird gemeldet.
+  await api("plan/" + pid + "/join", "POST", { member_id: ben, status: "yes", device: "dBen" });
+  await sleep(1000);
+  received.length = 0;
+  await api("plan/" + pid + "/join", "POST", { member_id: ben, status: null, device: "dBen" });
+  await sleep(1500);
+  const [backChris] = await pushesTo("chris", dChris);
+  ok(backChris && /Ben sagt ab/.test(backChris.title), "zurückgenommene Zusage meldet eine Absage: „" + (backChris && backChris.title + " – " + backChris.body) + "“");
+  ok(!received.some((r) => r.path === "/ben"), "wer zurücknimmt, bekommt selbst nichts");
+  const [backDani] = await pushesTo("dani", dDani);
+  ok(backDani && /Ben sagt ab/.test(backDani.title), "auch wer nicht dabei ist, erfährt den neuen Stand");
+  // Absage zurücknehmen wird auch gemeldet.
+  await api("plan/" + pid + "/join", "POST", { member_id: dani, status: "no", device: "dDani" });
+  await sleep(1000);
+  received.length = 0;
+  await api("plan/" + pid + "/join", "POST", { member_id: dani, status: null, device: "dDani" });
+  await sleep(1500);
+  const [openChris] = await pushesTo("chris", dChris);
+  ok(openChris && /Dani hat die Absage zurückgenommen/.test(openChris.title), "zurückgenommene Absage wird gemeldet: „" + (openChris && openChris.title) + "“");
+  await api("plan/" + pid + "/join", "POST", { member_id: dani, status: "no", device: "dDani" });
+  ok((await api("plan/" + pid + "/join", "POST", { member_id: ben, status: "vielleicht" })).status === 400, "unbekannte Antwort abgelehnt");
+  ok((await api("plan/999999/join", "POST", { member_id: ben, status: "yes" })).status === 404, "unbekannter Vorschlag: 404");
+
+  // Rückfrage von Dani: alle anderen (Standard "alle") bekommen sie, mit Text.
+  received.length = 0;
+  r = await api("plan/" + pid + "/comment", "POST", { member_id: dani, text: "Geht auch 19:30?", device: "dDani" });
+  ok(r.status === 200 && r.data.id && r.data.plan_id === pid, "Kommentar zum Vorschlag angelegt");
+  await sleep(1500);
+  const [cChris] = await pushesTo("chris", dChris), [cBen] = await pushesTo("ben", dBen);
+  ok(cChris && /Dani zu deinem Vorschlag \(Schwimmen\)/.test(cChris.title) && cChris.body === "Geht auch 19:30?",
+     "Kommentar-Push an Chris: „" + (cChris && cChris.title + " – " + cChris.body) + "“");
+  ok(cBen && /Dani zu Chris’ Vorschlag/.test(cBen.title), "und an die anderen: „" + (cBen && cBen.title) + "“");
+  ok(!received.some((r) => r.path === "/dani"), "wer schreibt, bekommt selbst nichts");
+  // Ben will Kommentare nur, wo es ihn betrifft - seine Antwort ist zurückgenommen, also nichts.
+  await api("member/" + ben + "/prefs", "POST", { comments: "mine" });
+  received.length = 0;
+  await api("plan/" + pid + "/comment", "POST", { member_id: chris, text: "Klar, 19:30 passt.", device: "dChris" });
+  await sleep(1500);
+  ok(!received.some((r) => r.path === "/ben"), "„nur meine“: kein Push zu fremden Vorschlägen");
+  const [cDani] = await pushesTo("dani", dDani);
+  ok(cDani && /Chris zu Schwimmen/.test(cDani.title), "Antwort der vorschlagenden Person: „" + (cDani && cDani.title) + "“");
+  await api("member/" + ben + "/prefs", "POST", { comments: "all" });
+  ok((await api("plan/" + pid + "/comment", "POST", { member_id: dani, text: "   " })).status === 400, "leerer Kommentar abgelehnt");
+  st = (await api("state")).data;
+  ok(st.planComments.filter((c) => c.plan_id === pid).length === 2, "Kommentare stehen im Zustand");
+  const cid = st.planComments.find((c) => c.plan_id === pid).id;
+  await api("plan-comment/" + cid, "DELETE");
+  st = (await api("state")).data;
+  ok(st.planComments.filter((c) => c.plan_id === pid).length === 1, "Kommentar löschen");
   ok((await api("plan", "POST", { member_id: chris, date: "quatsch" })).status === 400, "ohne gültiges Datum kein Vorschlag");
 
   const old = await api("plan", "POST", { member_id: chris, sport: "Laufen", date: plus(-5), device: "dChris" });
   st = (await api("state")).data;
   ok(!st.plans.some((p) => p.id === old.data.id), "vergangene Vorschläge tauchen nicht mehr auf");
+
+  // Vorschlag streichen: alle anderen erfahren es.
+  const tmp = await api("plan", "POST", { member_id: dani, sport: "Yoga", date: plus(1), device: "dDani" });
+  await api("plan/" + tmp.data.id + "/join", "POST", { member_id: ben, status: "yes", device: "dBen" });
+  await sleep(1000);
+  received.length = 0;
+  await fetch(BASE + "/api/plan/" + tmp.data.id, { method: "DELETE", headers: { "content-type": "application/json", "x-pin": PIN }, body: JSON.stringify({ device: "dDani" }) });
+  await sleep(1500);
+  const [gone] = await pushesTo("ben", dBen);
+  ok(gone && /Dani streicht Yoga/.test(gone.title) && /Du warst dabei/.test(gone.body), "gestrichener Vorschlag wird gemeldet: „" + (gone && gone.title + " – " + gone.body) + "“");
+  ok(!received.some((r) => r.path === "/dani"), "wer streicht, bekommt selbst nichts");
 
   console.log("\n== In der App ==");
   const browser = await chromium.launch({ args: ["--no-sandbox"] });
@@ -180,9 +288,33 @@ const plus = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   await page.waitForSelector(".plan");
   ok((await page.textContent(".plan")).includes("Schwimmen"), "Vorschlag steht oben im Feed");
   ok((await page.textContent(".plan")).includes("Dabei:"), "zeigt, wer schon zugesagt hat");
-  await page.click('.plan button:has-text("Doch nicht"), .plan button:has-text("Bin dabei")');
+  const card = `.plan[data-plan="${pid}"]`;
+  ok((await page.textContent(card)).includes("Abgesagt:"), "zeigt, wer abgesagt hat");
+  ok((await page.textContent(card)).includes("Geht auch") || (await page.textContent(card)).includes("19:30 passt"), "zeigt die letzten Kommentare");
+  // Anna ist dabei (oben per API) - Absagen per Knopf
+  await page.click(`${card} button:has-text("Kann nicht")`);
   await page.waitForTimeout(900);
-  ok(true, "Zu- und Absagen geht per Knopf");
+  st = (await api("state")).data; pp = st.plans.find((p) => p.id === pid);
+  ok(pp.declined.includes(anna) && !pp.joined.includes(anna), "Absagen geht per Knopf");
+  ok(await page.$eval(`${card} button:has-text("Kann nicht")`, (b) => b.getAttribute("aria-pressed") === "true"), "die eigene Antwort ist markiert");
+  await page.click(`${card} button[aria-label="Bin dabei"]`);
+  await page.waitForTimeout(900);
+  st = (await api("state")).data; pp = st.plans.find((p) => p.id === pid);
+  ok(pp.joined.includes(anna) && !pp.declined.includes(anna), "Zusagen geht per Knopf");
+  await page.click(`${card} button[aria-label="Bin dabei"]`);
+  await page.waitForTimeout(900);
+  st = (await api("state")).data; pp = st.plans.find((p) => p.id === pid);
+  ok(!pp.joined.includes(anna) && !pp.declined.includes(anna), "nochmal tippen nimmt die Antwort zurück");
+  await page.click(`${card} button[aria-label^="Kommentieren"]`);
+  await page.waitForSelector("#cmtText");
+  await page.fill("#cmtText", "Ich komme später nach");
+  await page.click("#cmtSend");
+  await page.waitForSelector('#cmtList :text("Ich komme später nach")');
+  st = (await api("state")).data;
+  ok(st.planComments.some((c) => c.plan_id === pid && c.member_id === anna && c.text === "Ich komme später nach"), "Kommentar zum Vorschlag aus der App");
+  await page.click('#form button:has-text("Schließen")');
+  await page.waitForTimeout(500);
+  ok((await page.textContent(card)).includes("Ich komme später nach"), "Kommentar steht danach auf der Karte");
 
   await page.click('button:has-text("Gemeinsame Einheit vorschlagen")');
   await page.waitForSelector("#pSport");
@@ -221,6 +353,8 @@ const plus = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
 
   // Zu einer Einheit ohne Bild - etwa einer automatisch uebernommenen - soll
   // sich eines nachtragen lassen.
+  // Die Karte mittig holen, sonst liegt der Knopf unter der Leiste unten.
+  await page.locator('.post:has-text("Volleyball") button[title="Aktionen"]').evaluate((b) => b.scrollIntoView({ block: "center" }));
   await page.locator('.post:has-text("Volleyball") button[title="Aktionen"]').click();
   await page.waitForSelector("#form.on");
   ok(await page.locator('#form button:has-text("Foto hinzuf\u00fcgen")').isVisible(),
