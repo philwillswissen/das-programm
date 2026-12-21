@@ -206,7 +206,27 @@ const plus = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   await sleep(1000);
   st = (await api("state")).data; pp = st.plans.find((p) => p.id === pid);
   ok(!pp.declined.includes(ben) && !pp.joined.includes(ben), "Antwort zurücknehmen");
-  ok(received.length === 0, "Zurücknehmen pusht nicht");
+  ok(received.length > 0, "auch das Zurücknehmen einer Antwort wird gemeldet");
+  // Zusage zurücknehmen ("doch nicht") ist eine Absage und wird gemeldet.
+  await api("plan/" + pid + "/join", "POST", { member_id: ben, status: "yes", device: "dBen" });
+  await sleep(1000);
+  received.length = 0;
+  await api("plan/" + pid + "/join", "POST", { member_id: ben, status: null, device: "dBen" });
+  await sleep(1500);
+  const [backChris] = await pushesTo("chris", dChris);
+  ok(backChris && /Ben sagt ab/.test(backChris.title), "zurückgenommene Zusage meldet eine Absage: „" + (backChris && backChris.title + " – " + backChris.body) + "“");
+  ok(!received.some((r) => r.path === "/ben"), "wer zurücknimmt, bekommt selbst nichts");
+  const [backDani] = await pushesTo("dani", dDani);
+  ok(backDani && /Ben sagt ab/.test(backDani.title), "auch wer nicht dabei ist, erfährt den neuen Stand");
+  // Absage zurücknehmen wird auch gemeldet.
+  await api("plan/" + pid + "/join", "POST", { member_id: dani, status: "no", device: "dDani" });
+  await sleep(1000);
+  received.length = 0;
+  await api("plan/" + pid + "/join", "POST", { member_id: dani, status: null, device: "dDani" });
+  await sleep(1500);
+  const [openChris] = await pushesTo("chris", dChris);
+  ok(openChris && /Dani hat die Absage zurückgenommen/.test(openChris.title), "zurückgenommene Absage wird gemeldet: „" + (openChris && openChris.title) + "“");
+  await api("plan/" + pid + "/join", "POST", { member_id: dani, status: "no", device: "dDani" });
   ok((await api("plan/" + pid + "/join", "POST", { member_id: ben, status: "vielleicht" })).status === 400, "unbekannte Antwort abgelehnt");
   ok((await api("plan/999999/join", "POST", { member_id: ben, status: "yes" })).status === 404, "unbekannter Vorschlag: 404");
 
@@ -241,6 +261,17 @@ const plus = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   const old = await api("plan", "POST", { member_id: chris, sport: "Laufen", date: plus(-5), device: "dChris" });
   st = (await api("state")).data;
   ok(!st.plans.some((p) => p.id === old.data.id), "vergangene Vorschläge tauchen nicht mehr auf");
+
+  // Vorschlag streichen: alle anderen erfahren es.
+  const tmp = await api("plan", "POST", { member_id: dani, sport: "Yoga", date: plus(1), device: "dDani" });
+  await api("plan/" + tmp.data.id + "/join", "POST", { member_id: ben, status: "yes", device: "dBen" });
+  await sleep(1000);
+  received.length = 0;
+  await fetch(BASE + "/api/plan/" + tmp.data.id, { method: "DELETE", headers: { "content-type": "application/json", "x-pin": PIN }, body: JSON.stringify({ device: "dDani" }) });
+  await sleep(1500);
+  const [gone] = await pushesTo("ben", dBen);
+  ok(gone && /Dani streicht Yoga/.test(gone.title) && /Du warst dabei/.test(gone.body), "gestrichener Vorschlag wird gemeldet: „" + (gone && gone.title + " – " + gone.body) + "“");
+  ok(!received.some((r) => r.path === "/dani"), "wer streicht, bekommt selbst nichts");
 
   console.log("\n== In der App ==");
   const browser = await chromium.launch({ args: ["--no-sandbox"] });

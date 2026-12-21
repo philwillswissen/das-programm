@@ -1446,7 +1446,8 @@ const answerPlan = guard(async (id, status) => {
   if (!me) return toast("Erst auswählen, wer du bist (Mehr → Ich und dieses Gerät).");
   await api("plan/" + id + "/join", "POST", { member_id: me, status, device });
   if (status === "yes") toast("Du bist dabei – die anderen wissen Bescheid.");
-  else if (status === "no") toast("Abgesagt. Wer dabei ist, erfährt es.");
+  else if (status === "no") toast("Abgesagt – die anderen wissen Bescheid.");
+  else toast("Antwort zurückgenommen – die anderen wissen Bescheid.");
   await load();
 });
 // Rückfragen zu einem Vorschlag: dasselbe Fenster wie bei Einheiten.
@@ -1466,7 +1467,7 @@ function openPlanTalk(id) {
   setTimeout(() => $("#cmtText")?.focus(), 350);
 }
 const delPlan = guard(async id => {
-  if (!await ask("Vorschlag zurücknehmen?", "<p>Der Vorschlag verschwindet für alle aus dem Feed.</p>", "Zurücknehmen")) return;
+  if (!await ask("Vorschlag zurücknehmen?", "<p>Der Vorschlag verschwindet für alle aus dem Feed, und alle bekommen Bescheid.</p>", "Zurücknehmen")) return;
   await api("plan/" + id, "DELETE");
   await load();
 });

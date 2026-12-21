@@ -405,23 +405,32 @@ export function whenText(date, today, time) {
 }
 
 /**
- * Push, wenn jemand auf einen Vorschlag antwortet: zusagt oder absagt.
+ * Push, wenn sich der Stand eines Vorschlags ändert: jemand sagt zu, sagt ab
+ * (auch „doch nicht“ nach einer Zusage) oder nimmt eine Absage zurück.
  *
- * @param yes      true = dabei, false = abgesagt
+ * @param state    "yes" = dabei, "no" = abgesagt, "open" = Absage zurückgenommen
  * @param when     whenText(...)
  * @param mine     hat der Empfänger selbst vorgeschlagen?
  * @param proposer Name der Person, die vorgeschlagen hat
  * @param going    Namen aller, die jetzt dabei sind, ohne den Empfänger
  * @param youIn    ist der Empfänger selbst dabei?
  */
-export function planReplyMessage({ who, yes, sport, when, mine = false, proposer = "", going = [], youIn = false }) {
+export function planReplyMessage({ who, state, sport, when, mine = false, proposer = "", going = [], youIn = false }) {
   const was = `${sport || "Gemeinsame Einheit"} ${when}`;
   const head = mine ? `Zu deinem Vorschlag: ${was}.` : `${was}${proposer ? ` (Vorschlag von ${proposer})` : ""}.`;
   const dabei = [...(youIn ? ["du"] : []), ...going];
-  if (yes) return { title: `🙌 ${who} ist dabei`, body: `${head} Jetzt dabei: ${nameList(dabei, 5)}.` };
+  const stand = dabei.length ? `${state === "yes" ? "Jetzt" : "Noch"} dabei: ${nameList(dabei, 5)}.` : "Gerade ist niemand dabei.";
+  const title = state === "yes" ? `🙌 ${who} ist dabei` : state === "no" ? `${who} sagt ab` : `${who} hat die Absage zurückgenommen`;
+  return { title, body: `${head} ${stand}` };
+}
+
+/**
+ * Push, wenn ein Vorschlag zurückgenommen wird.
+ */
+export function planCancelMessage({ who, sport, when, youIn = false }) {
   return {
-    title: `${who} sagt ab`,
-    body: `${head} ${dabei.length ? `Noch dabei: ${nameList(dabei, 5)}.` : "Gerade ist niemand mehr dabei."}`,
+    title: `${who} streicht ${sport || "die gemeinsame Einheit"}`,
+    body: `${sport || "Gemeinsame Einheit"} ${when} findet nicht statt.${youIn ? " Du warst dabei." : ""}`,
   };
 }
 

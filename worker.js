@@ -1,5 +1,5 @@
 import { sendPush } from "./push.js";
-import { localParts, slotFor, favourites, buildMessage, entryMessage, geocode, forecast, behindHint, kudosMessage, commentMessage, whenText, planReplyMessage, planCommentMessage } from "./nudge.js";
+import { localParts, slotFor, favourites, buildMessage, entryMessage, geocode, forecast, behindHint, kudosMessage, commentMessage, whenText, planReplyMessage, planCancelMessage, planCommentMessage } from "./nudge.js";
 import { settle, weekOf } from "./stats.js";
 import * as icu from "./icu.js";
 import { report } from "./report.js";
@@ -288,15 +288,26 @@ async function planPeople(db, plan) {
   return { all: results.map((r) => r.id), name, going, when: whenText(plan.date, localToday(settings.tz), plan.time) };
 }
 
-// Zusage: alle anderen erfahren davon. Absage: nur wer vorgeschlagen hat und
-// wer dabei ist - die anderen betrifft es nicht.
-async function notifyPlanReply(env, db, plan, actorId, yes, fromDevice) {
+// Jede Aenderung am Stand eines Vorschlags erfahren alle anderen, damit
+// jeder weiss, wer gerade dabei ist.
+async function notifyPlanReply(env, db, plan, actorId, state, fromDevice) {
   const p = await planPeople(db, plan);
-  const to = (yes ? p.all : [plan.member_id, ...p.going]).filter((id, i, a) => id !== actorId && a.indexOf(id) === i);
+  const to = p.all.filter((id) => id !== actorId);
   const icon = await iconOf(db, actorId);
   return pushTo(env, db, to, fromDevice, (rid) => ({
-    ...planReplyMessage({ who: p.name(actorId), yes, sport: plan.sport, when: p.when, mine: rid === plan.member_id,
+    ...planReplyMessage({ who: p.name(actorId), state, sport: plan.sport, when: p.when, mine: rid === plan.member_id,
       proposer: p.name(plan.member_id), going: p.going.filter((id) => id !== rid).map(p.name), youIn: p.going.includes(rid) }),
+    icon, tag: "plan-" + plan.id, url: "/#feed",
+  }));
+}
+
+// Vorschlag gestrichen: alle anderen erfahren es. Laeuft vor dem Loeschen,
+// damit noch bekannt ist, wer dabei war.
+async function notifyPlanCancel(env, db, plan, fromDevice) {
+  const p = await planPeople(db, plan);
+  const icon = await iconOf(db, plan.member_id);
+  return pushTo(env, db, p.all.filter((id) => id !== plan.member_id), fromDevice, (rid) => ({
+    ...planCancelMessage({ who: p.name(plan.member_id), sport: plan.sport, when: p.when, youIn: p.going.includes(rid) }),
     icon, tag: "plan-" + plan.id, url: "/#feed",
   }));
 }
@@ -811,13 +822,22 @@ export default {
         if (status === null) await db.prepare("DELETE FROM plan_joins WHERE plan_id=? AND member_id=?").bind(plan.id, memberId).run();
         else await db.prepare("INSERT INTO plan_joins(plan_id,member_id,status) VALUES(?,?,?) ON CONFLICT(plan_id,member_id) DO UPDATE SET status=excluded.status")
           .bind(plan.id, memberId, status).run();
-        // Gepusht wird nur, wenn sich wirklich etwas aendert und es eine Zu- oder Absage ist.
-        if (status && status !== was) ctx.waitUntil(notifyPlanReply(env, db, plan, memberId, status === "yes", clean(body.device, 64))
+        // Jede echte Aenderung wird gemeldet. Eine zurueckgenommene Zusage
+        // ("doch nicht") ist eine Absage, eine zurueckgenommene Absage heisst "offen".
+        const state = status || (was === "yes" ? "no" : "open");
+        if (status !== was) ctx.waitUntil(notifyPlanReply(env, db, plan, memberId, state, clean(body.device, 64))
           .catch((e) => console.log("plan reply push failed", String(e))));
         return json({ ok: true, status });
       }
 
       if ((m = path.match(/^\/api\/plan\/(\d+)$/)) && method === "DELETE") {
+        const plan = await db.prepare("SELECT id,member_id,sport,date,time FROM plans WHERE id=?").bind(m[1]).first();
+        // Nur kuenftige Vorschlaege melden - aufraeumen alter Eintraege bleibt still.
+        const tz = (await loadSettings(db)).tz;
+        if (plan && plan.date >= localToday(tz)) {
+          // Erst die Pushes vorbereiten, dann loeschen: danach weiss niemand mehr, wer dabei war.
+          await notifyPlanCancel(env, db, plan, null).catch((e) => console.log("plan cancel push failed", String(e)));
+        }
         await db.batch([
           db.prepare("DELETE FROM plans WHERE id=?").bind(m[1]),
           db.prepare("DELETE FROM plan_joins WHERE plan_id=?").bind(m[1]),
