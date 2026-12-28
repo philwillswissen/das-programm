@@ -219,6 +219,18 @@ details.more[open] summary::after{content:" \25B4"}
 .social button:active{background:var(--line)}
 .social .pop{animation:pop .3s ease-out}
 @keyframes pop{40%{transform:scale(1.12)}}
+/* Weitere Einheiten am selben Tag: auf derselben Karte, aber ohne Punkt */
+.extras{margin-top:12px;padding-top:11px;border-top:1px dashed var(--line)}
+.extras .exh{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--mut)}
+.extras .exh .chip,.post .only{margin:0;flex:0 0 auto}
+.ex{border-left:3px solid var(--line);padding-left:11px;margin-top:11px}
+.ex .exn{display:flex;align-items:center;gap:8px}
+.ex .exn>div{flex:1;min-width:0;font-size:15px}
+.ex .exn button.x{margin:-8px -6px -8px 0}
+.ex .mmore{margin-top:2px}
+.ex .social{margin-top:7px;padding-top:0;border-top:0}
+.ex .social button{padding:4px 11px;min-height:36px;font-size:13px;background:none}
+.ex .social button.on{background:var(--accsoft)}
 .kfrom{font-size:13px;color:var(--mut);margin-top:7px}
 .cmts{margin-top:8px;display:grid;gap:6px}
 .cmt{background:var(--chip);border-radius:12px;padding:7px 11px;font-size:14px;line-height:1.4;overflow-wrap:anywhere}
@@ -465,7 +477,8 @@ const INFOS = () => { const S = (D && D.settings) || {}; return {
     <p>Wer mehr macht als das Wochenziel, sammelt Guthaben:</p>
     <ul>${(S.creditSteps || []).map((x, i) =>
       `<li>die <b>${S.required + i + 1}.</b> Einheit einer Woche bringt <b>${fmtCredits(x)}</b></li>`).join("")}
-        <li>alles darüber bringt nichts mehr</li></ul>
+        <li>alles darüber bringt nichts mehr</li>
+        <li>pro Tag zählt nur eine Einheit</li></ul>
     <p>Mehr als <b>${fmtCredits(S.creditMax)}</b> lassen sich nicht ansparen.</p>
     <p>Fehlt dir später eine Einheit, springen <b>${S.bonusCost} Guthaben</b> automatisch ein –
        aber nur, wenn sie zu dem Zeitpunkt schon da waren. Rückwirkend geht nichts.</p>
@@ -488,12 +501,14 @@ const INFOS = () => { const S = (D && D.settings) || {}; return {
     <p>Die Medaillen gehen nach <b>erfolgreich abgeschlossenen Wochen</b>, bei Gleichstand
        entscheidet die Zahl aller Einheiten – unabhängig davon, wonach die Tabelle gerade sortiert ist.
        Wer bei beidem gleichauf liegt, teilt sich den Platz und bekommt dieselbe Medaille.</p>
-    <p><b>Einheiten</b> zählt alle Einheiten seit dem Start, nicht nur die laufende Woche.</p>
+    <p><b>Einheiten</b> zählt alle Einheiten seit dem Start, nicht nur die laufende Woche.
+       Pro Tag zählt eine, weitere am selben Tag stehen nur im Feed.</p>
     <p>Ein Tipp auf eine Spaltenüberschrift sortiert danach, ein zweiter Tipp dreht die Reihenfolge um.</p>
     <p><b>Rekord</b> ist die längste Serie, die aktuelle steht im Wochenstand.${S.bonus
       ? ` ✨ ist das Guthaben; ${S.bonusCost} davon decken eine fehlende Einheit.` : ""}</p>`],
   woche: ["So liest sich die Wochenübersicht", `
-    <p>Die drei kleinen Felder sind die Wochen davor, die Zahl darin die Einheiten.</p>
+    <p>Die drei kleinen Felder sind die Wochen davor, die Zahl darin die Einheiten.
+       <b>Pro Tag zählt eine Einheit.</b> Weitere am selben Tag stehen im Feed, bringen aber nichts extra.</p>
     <ul><li><b>gefüllt</b>: Ziel geschafft</li>
         <li><b>gestrichelt rot</b>: Ziel verpasst</li>
         <li><b>blass</b>: zählte für diese Person noch nicht</li></ul>
@@ -684,7 +699,8 @@ async function catchUp() {
 
 /* ---------- Auswertung ---------- */
 const inWeek = (mid, w) => D.entries.filter(e => e.member_id === mid && weekOf(e.date) === w);
-const done = (mid, w) => inWeek(mid, w).filter(e => e.kind !== "sick").length;
+// Pro Tag zählt eine Einheit. Welche weiteren nicht zählen, sagt der Worker (extra).
+const done = (mid, w) => inWeek(mid, w).filter(e => e.kind !== "sick" && !e.extra).length;
 const sick = (mid, w) => inWeek(mid, w).filter(e => e.kind === "sick").reduce((a, e) => a + (e.units || 1), 0);
 const credit = (mid, w) => done(mid, w) + Math.min(sick(mid, w), D.settings.sickMax ?? D.settings.required);
 
@@ -986,10 +1002,12 @@ function viewStats() {
       <div class="tile"><b>${nf(d.sessions)}</b><span>Einheiten</span></div>
       <div class="tile"><b>${nf(d.sportCount)}</b><span>${d.sportCount === 1 ? "Sportart" : "Sportarten"}</span></div>
       <div class="tile"><b>${nf(d.together)}</b><span>gemeinsam</span></div>
-      <div class="tile"><b>${nf(d.activeDays)}</b><span>aktive Tage</span></div>
+      ${mine   // je Person ist ein aktiver Tag genau eine Einheit - die Kachel wäre doppelt
+        ? `<div class="tile"><b>${nf(d.extras)}</b><span>zusätzlich</span></div>`
+        : `<div class="tile"><b>${nf(d.activeDays)}</b><span>aktive Tage</span></div>`}
     </div>
     <div class="hint">${mine
-      ? "Gemeinsam: Einheiten, die du mit anderen aus der Gruppe gemacht hast."
+      ? "Pro Tag zählt eine Einheit. Zusätzlich: was du am selben Tag noch gemacht hast. Gemeinsam: Einheiten mit anderen aus der Gruppe."
       : "Gemeinsam: Einheiten, bei denen mehrere aus der Gruppe dabei waren – zählt einmal, egal wie viele."}</div></div>`;
 
   const nameOf = id => people.find(p => p.id === id)?.name || "";
@@ -1029,7 +1047,8 @@ function viewStats() {
       tip: sp.sport + ": " + sp.count + " " + (sp.count === 1 ? "Einheit" : "Einheiten")
         + (mine ? "" : " · " + sp.people + " " + (sp.people === 1 ? "Person" : "Personen")),
     })))}
-    ${d.moreSports ? `<div class="hint">und ${d.moreSports} weitere</div>` : ""}</div>` : "";
+    ${d.moreSports ? `<div class="hint">und ${d.moreSports} weitere</div>` : ""}
+    ${d.extras ? `<div class="hint">Hier steht alles, auch was am selben Tag dazukam und nicht extra zählt.</div>` : ""}</div>` : "";
 
   const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
   const WDL = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"];
@@ -1102,24 +1121,40 @@ function viewFeed() {
   for (const e of D.entries) {                 // absteigend nach id: die eintragende Person kommt zuletzt
     const known = e.group_id && seen.get(e.group_id);
     if (known) {
+      known.parts.push(e);
       known.crew.unshift(e.member_id);
       known.key = Math.min(known.key, e.id);
       if (e.hasPhoto) { known.hasPhoto = 1; known.photoId = e.id; }  // Foto haengt am Eintrag des Eintragenden
       continue;
     }
-    const post = { ...e, crew: [e.member_id], photoId: e.id, key: e.id };
+    const post = { ...e, crew: [e.member_id], parts: [e], photoId: e.id, key: e.id, extras: [] };
     if (e.group_id) seen.set(e.group_id, post);
     merged.push(post);
   }
 
+  // Zusätzliche Einheiten am selben Tag kommen mit auf die Karte der Einheit,
+  // die zählt - aber nur, wenn sie für alle Beteiligten dorthin gehören. War
+  // jemand dabei, für den sie zählt, bleibt sie ein eigener Beitrag.
+  const postWith = new Map();
+  for (const p of merged) for (const x of p.parts) postWith.set(x.id, p);
+  const cards = merged.filter(p => {
+    const homes = new Set(p.parts.map(x => x.extra ? postWith.get(x.extra) : null));
+    const home = homes.size === 1 && [...homes][0];
+    if (!home) return true;
+    home.extras.push(p);
+    home.id = Math.max(home.id, p.id);         // was gerade dazukam, holt die Karte nach oben
+    return false;
+  });
+  for (const p of cards) p.extras.sort((a, b) => a.key - b.key);
+
   const sportsInFeed = [...new Set(D.entries.map(e => e.sport).filter(Boolean))].sort((a, b) => a.localeCompare(b, "de"));
   const passt = (e) => {
     if (feedFilter.member && !(e.isEvent ? e.member_id === feedFilter.member : e.crew.includes(feedFilter.member))) return false;
-    if (feedFilter.sport && (e.isEvent || e.sport !== feedFilter.sport)) return false;
+    if (feedFilter.sport && (e.isEvent || ![e, ...e.extras].some(x => x.sport === feedFilter.sport))) return false;
     return true;
   };
 
-  const all = [...merged, ...(D.events || [])
+  const all = [...cards, ...(D.events || [])
       .filter(ev => D.members.some(m => m.id === ev.member_id))   // Teilnehmer gelöscht
       .map(ev => ({ ...ev, isEvent: true }))]
     .filter(passt)
@@ -1154,16 +1189,43 @@ function viewFeed() {
       <div class="who">${names.length > 1 ? avStack(e.crew) : av(e.crew[0])}
         <div style="flex:1;min-width:0"><b>${esc(n)}</b>${e.crew.includes(me) ? ' <span class="chip">du</span>' : ""}
           ${names.length > 1 ? '<div class="sub">zusammen unterwegs</div>' : ""}</div>
-        <button class="x more-btn" onclick="postMenu(${e.id})" title="Aktionen" aria-label="Aktionen">\u22EF</button></div>
+        <button class="x more-btn" onclick="postMenu(${e.key})" title="Aktionen" aria-label="Aktionen">\u22EF</button></div>
       <div class="act">${e.kind === "sick"
         ? "🤒 Krankmeldung (" + (e.units || 1) + " " + ((e.units || 1) === 1 ? "Einheit" : "Einheiten") + ")"
         : sportIcon(e.sport) + " <b>" + (e.sport ? esc(e.sport) : "Sporteinheit") + "</b>"}</div>
       ${e.note ? `<div class="sub" style="margin-top:3px">${esc(e.note)}</div>` : ""}
       ${metrics(meta)}
       ${e.hasPhoto ? `<img class="ph" loading="lazy" data-photo="${e.photoId || e.id}" alt="">` : ""}
+      ${notForAll(e)}
       ${socialBar(e)}
+      ${extrasOf(e)}
     </div>`;
   }).join("")).join("") + older;
+}
+
+// Eigener Beitrag, der nur für einen Teil der Runde zählt.
+function notForAll(e) {
+  const without = e.parts.filter(x => x.extra).map(x => x.member_id);
+  return without.length ? `<div class="sub" style="margin-top:6px"><span class="chip only">zählt nicht extra</span> für ${
+    esc(listNames(without.map(nameOfId)))}, pro Tag gilt eine Einheit</div>` : "";
+}
+// Was am selben Tag noch dazukam. Jede Einheit behält ihre eigenen Leute,
+// Werte, Kudos und Kommentare - nur einen Punkt gibt es dafür nicht.
+function extrasOf(card) {
+  if (!card.extras.length) return "";
+  return `<div class="extras"><div class="exh"><span>Am selben Tag noch</span><span class="chip">zählt nicht extra</span></div>
+    ${card.extras.map(x => {
+      const same = x.crew.length === card.crew.length;
+      const wer = card.crew.length < 2 ? "" : same ? "zusammen" : x.crew.length > 1 ? listNames(x.crew.map(nameOfId)) : nameOfId(x.crew[0]) + " allein";
+      const meta = shownMeta(x.meta ? Object.entries(JSON.parse(x.meta)) : []);
+      return `<div class="ex" data-extra="${x.key}"><div class="exn"><div>${sportIcon(x.sport)} <b>${x.sport ? esc(x.sport) : "Sporteinheit"}</b>${
+          wer ? ` <span class="sub">· ${esc(wer)}</span>` : ""}</div>
+        <button class="x more-btn" onclick="postMenu(${x.key})" title="Aktionen" aria-label="Aktionen">\u22EF</button></div>
+      ${meta.length ? `<div class="mmore">${meta.map(([k, v]) => `${esc(k)} ${esc(v)}`).join(" · ")}</div>` : ""}
+      ${x.note ? `<div class="sub" style="margin-top:2px">${esc(x.note)}</div>` : ""}
+      ${x.hasPhoto ? `<img class="ph" loading="lazy" data-photo="${x.photoId}" alt="">` : ""}
+      ${socialBar(x)}</div>`;
+    }).join("")}</div>`;
 }
 
 /* ---------- Kudos und Kommentare ---------- */
@@ -1279,10 +1341,12 @@ const delComment = guard(async id => {
 const MAIN_METRICS = ["Distanz", "Dauer", "Tempo", "Schnitt"];
 const POWER_METRICS = ["NP", "Ø Leistung", "Dauer"];
 const HIDDEN_WITH_POWER = ["Distanz", "Tempo", "Schnitt", "Anstieg"];
+const hasPower = meta => meta.some(([k]) => k === "NP" || k === "Ø Leistung");
+const shownMeta = meta => hasPower(meta) ? meta.filter(([k]) => !HIDDEN_WITH_POWER.includes(k)) : meta;
 function metrics(meta) {
   if (!meta.length) return "";
-  const power = meta.some(([k]) => k === "NP" || k === "Ø Leistung");
-  if (power) meta = meta.filter(([k]) => !HIDDEN_WITH_POWER.includes(k));
+  const power = hasPower(meta);
+  meta = shownMeta(meta);
   const order = power ? POWER_METRICS : MAIN_METRICS;
   const main = meta.filter(([k]) => order.includes(k))
     .sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).slice(0, 3);
@@ -1397,10 +1461,10 @@ function paintCrewEdit() {
   });
   const { plus, minus } = crewDiff();
   $("#crewSave").disabled = !plus.length && !minus.length;
-  // Wer am selben Tag schon etwas Eigenes hat, bekäme dieselbe Runde womöglich doppelt.
+  // Pro Tag zählt eine Einheit - wer schon eine hat, bekommt keine zweite gutgeschrieben.
   const lines = plus.map(id => [id, D.entries.filter(x => x.member_id === id && x.date === crewEdit.date && x.kind !== "sick")])
     .filter(([, list]) => list.length)
-    .map(([id, list]) => `<b>${esc(nameOfId(id))}</b> hat an dem Tag schon einen Eintrag (${esc(list.map(x => x.sport || "Sporteinheit").join(", "))}). Diese Einheit zählt dann zusätzlich.`);
+    .map(([id, list]) => `<b>${esc(nameOfId(id))}</b> hat an dem Tag schon einen Eintrag (${esc(list.map(x => x.sport || "Sporteinheit").join(", "))}). Pro Tag zählt nur eine Einheit.`);
   if (minus.length) lines.push(`Für <b>${esc(listNames(minus.map(nameOfId)))}</b> zählt die Einheit dann nicht mehr.`);
   $("#crewHint").innerHTML = lines.join("<br>") || "Antippen zum Ergänzen oder Entfernen. Alle anderen erfahren es per Push.";
 }
@@ -1610,6 +1674,7 @@ function viewAdd() {
     <div class="picks"><button type="button" data-day="${todayISO()}" onclick="pickDay(this.dataset.day)">Heute</button>
       <button type="button" data-day="${gestern}" onclick="pickDay(this.dataset.day)">Gestern</button></div>
     <input type="date" id="date" value="${e ? esc(e.date) : todayISO()}" max="${todayISO()}">
+    <div class="hint" id="dayHint" aria-live="polite"></div>
     <label for="note">Kommentar <span style="font-weight:400">(optional)</span></label><textarea id="note" placeholder="z. B. 8 km Laufen am Kanal, locker">${e ? esc(e.note || "") : ""}</textarea>
     ${e ? "" : `<label>Foto oder Aktivitätsdatei <span style="font-weight:400">(optional)</span></label>
     <div class="drop"><span class="ic">\u{1F4CE}</span><span>Foto, GPX oder TCX hinzufügen
@@ -1635,6 +1700,7 @@ function paintPicks() {
   const sp = $("#sport")?.value, d = $("#date")?.value;
   document.querySelectorAll("[data-pick]").forEach(b => b.classList.toggle("on", b.dataset.pick === sp));
   document.querySelectorAll("[data-day]").forEach(b => b.classList.toggle("on", b.dataset.day === d));
+  paintDayHint();
 }
 let kind = "workout", crew = [];
 function toggleCrew(id) {
@@ -1649,6 +1715,22 @@ function paintCrew() {
     if (id === who) crew = crew.filter(x => x !== id);
     b.classList.toggle("on", crew.includes(id));
   });
+  paintDayHint();
+}
+// Wer an dem Tag schon eine Einheit hat: vorher sagen, dass die neue nicht extra zählt.
+function unitsThatDay(ids, date) {
+  const e = editId && D.entries.find(x => x.id === editId);
+  const own = x => e && (x.id === e.id || (e.group_id && x.group_id === e.group_id));
+  return ids.map(id => [id, D.entries.filter(x => x.member_id === id && x.date === date && x.kind !== "sick" && !own(x))])
+    .filter(([, list]) => list.length);
+}
+function paintDayHint() {
+  const box = $("#dayHint"); if (!box) return;
+  const e = editId && D.entries.find(x => x.id === editId);
+  const ids = e?.group_id ? D.entries.filter(x => x.group_id === e.group_id).map(x => x.member_id) : [+$("#who").value, ...crew];
+  const had = kind === "sick" ? [] : unitsThatDay(ids, $("#date").value);
+  box.innerHTML = had.map(([id, list]) => `<b>${esc(nameOfId(id))}</b> hat an dem Tag schon ${esc(listNames(list.map(x => x.sport || "eine Einheit")))}.`).join(" ")
+    + (had.length ? " Pro Tag zählt eine Einheit, diese kommt im Feed mit dazu." : "");
 }
 function setKind(k) {
   kind = k;
@@ -1657,6 +1739,7 @@ function setKind(k) {
   $("#unitsBox").style.display = k === "sick" ? "" : "none";
   $("#sportBox").style.display = k === "sick" ? "none" : "";
   const cb = $("#crewBox"); if (cb) cb.style.display = k === "sick" ? "none" : "";
+  paintDayHint();
 }
 
 /* --- GPX / TCX --- */
@@ -1834,6 +1917,7 @@ async function save() {
       await load();
       return;
     }
+    const again = kind !== "sick" && unitsThatDay([body.member_id], body.date).length > 0;
     const leftBefore = me && D.stats?.[me]?.week?.left;
     await api("entry", "POST", body);
     if (body.sport) localStorage.lastSport = body.sport;
@@ -1849,7 +1933,7 @@ async function save() {
     if (madeIt) { celebrate = true; render(); }
     toast(madeIt
       ? "Woche geschafft" + (after.streak > 1 ? " – Serie: " + after.streak + " Wochen" : "") + " 🔥"
-      : kind === "sick" ? "Krankmeldung gespeichert." : "Einheit gespeichert. 💪");
+      : kind === "sick" ? "Krankmeldung gespeichert." : again ? "Gespeichert. Zählt nicht extra, der Tag steht schon. 💪" : "Einheit gespeichert. 💪");
   } catch (e) { toast(e.message); }
   finally {
     busy = false;

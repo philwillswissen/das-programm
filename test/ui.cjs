@@ -244,10 +244,10 @@ const api = (p, method = "GET", body) =>
     await page.goto(BASE + "/#home", { waitUntil: "networkidle" });
     await page.waitForSelector('h2:has-text("Wochenstand")');
     weekRow = (await page.textContent('.card:has(h2:has-text("Wochenstand")) table')).replace(/\s+/g, " ").trim();
-    if (/Anna[^|]*5 \/ 2/.test(weekRow)) break;
+    if (/Anna[^|]*1 \/ 2/.test(weekRow)) break;
     await sleep(1200);
   }
-  ok(/Anna[^|]*5 \/ 2/.test(weekRow), "aktuelle Woche zählt Annas 5 Einheiten gegen das Ziel 2 (" + weekRow.slice(0, 60) + ")");
+  ok(/Anna[^|]*1 \/ 2/.test(weekRow), "Annas fünf Einheiten von heute zählen als eine gegen das Ziel 2 (" + weekRow.slice(0, 60) + ")");
   ok((await page.textContent("body")).includes("🔥"), "Streak wird angezeigt");
 
   console.log("\n== Krankmeldung ==");
@@ -277,14 +277,14 @@ const api = (p, method = "GET", body) =>
 
   console.log("\n== Feed ==");
   await go("feed", ".post");
-  const posts = await page.$$(".post");
+  const posts = await page.$$(".post, .ex");      // weitere vom selben Tag stehen auf derselben Karte
   ok(posts.length >= 5, posts.length + " Eintraege im Feed");
   const feedTx = await page.textContent("#app");
   ok(feedTx.includes("Heute"), "nach Tagen gruppiert (Heute)");
   ok(/Anna|Ben/.test(feedTx), "zeigt, wer es war");
   ok(feedTx.includes("18,00 km") && feedTx.includes("140 bpm"), "zeigt die Werte aus der hochgeladenen Datei");
   ok((await page.$$("img.ph")).length >= 1, "zeigt das hochgeladene Bild");
-  ok((await page.$$(".post .av")).length >= 5, "jeder Eintrag hat ein Namenskuerzel");
+  ok((await page.$$(".post")).length === (await page.$$(".post > .who .av")).length, "jeder Beitrag hat ein Namenskuerzel");
 
   console.log("\n== Einstellungen ==");
   await go("set/gruppe", "#req");

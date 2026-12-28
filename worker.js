@@ -1,6 +1,6 @@
 import { sendPush } from "./push.js";
 import { localParts, slotFor, favourites, buildMessage, entryMessage, geocode, forecast, behindHint, kudosMessage, commentMessage, whenText, planReplyMessage, planCancelMessage, planCommentMessage, crewChangedMessage } from "./nudge.js";
-import { settle, weekOf } from "./stats.js";
+import { settle, weekOf, extraEntries } from "./stats.js";
 import * as icu from "./icu.js";
 import { report } from "./report.js";
 import { migrate } from "./migrate.js";
@@ -149,16 +149,16 @@ async function weekStanding(db) {
   const settings = await loadSettings(db);
   const here = localParts(new Date(), settings.tz);
   const week = weekOf(here.date);
-  const rows = (await db.prepare("SELECT member_id,kind,units FROM entries WHERE date >= ?").bind(week).all()).results;
+  const rows = (await db.prepare("SELECT member_id,date,kind,units FROM entries WHERE date >= ?").bind(week).all()).results;
   const required = Number(settings.required) || 2;
   const sickMax = settings.sickMax ?? required;
   const per = new Map();
   for (const e of rows) {
-    const cur = per.get(e.member_id) || { done: 0, sick: 0 };
-    if (e.kind === "sick") cur.sick += e.units || 1; else cur.done++;
+    const cur = per.get(e.member_id) || { days: new Set(), sick: 0 };
+    if (e.kind === "sick") cur.sick += e.units || 1; else cur.days.add(e.date);   // eine Einheit pro Tag
     per.set(e.member_id, cur);
   }
-  const credit = (id) => { const c = per.get(id) || { done: 0, sick: 0 }; return c.done + Math.min(c.sick, sickMax); };
+  const credit = (id) => { const c = per.get(id); return c ? c.days.size + Math.min(c.sick, sickMax) : 0; };
   return { required, credit, dow: (here.dow + 6) % 7 };   // dow: 0 = Montag
 }
 
@@ -174,6 +174,14 @@ async function deliver(env, db, sub, payload) {
   const status = await sendPush(env, sub, payload);
   if (status === 404 || status === 410) await db.prepare("DELETE FROM subs WHERE device=?").bind(sub.device).run();
   return status;
+}
+
+// Wer an dem Tag schon vor diesem Eintrag eine Einheit hatte. Pro Tag zählt nur
+// eine - die Meldung soll dann keinen neuen Punkt versprechen.
+async function hadUnit(db, date, beforeId) {
+  const { results } = await db
+    .prepare("SELECT DISTINCT member_id FROM entries WHERE date=? AND kind!='sick' AND id<?").bind(date, beforeId).all();
+  return new Set(results.map((r) => r.member_id));
 }
 
 async function notify(env, db, entry, who, fromDevice) {
@@ -197,6 +205,9 @@ async function notify(env, db, entry, who, fromDevice) {
           : 0;
     } catch (e) { console.log("Wochenstand nicht lesbar", String(e)); }
   }
+  const crewIds = entry.crewIds || [entry.member_id];
+  const had = entry.kind === "sick" ? new Set() : await hadUnit(db, entry.date, entry.id);
+  const allHad = crewIds.every((id) => had.has(id));
 
   await Promise.all(
     results.map(async (s) => {
@@ -210,7 +221,8 @@ async function notify(env, db, entry, who, fromDevice) {
             note: entry.note,
             meta: entry.meta,
             crew: entry.crew || 1,
-            yours: !!(entry.crewIds && s.member_id && entry.crewIds.includes(s.member_id)),
+            yours: crewIds.includes(s.member_id),
+            extra: crewIds.includes(s.member_id) ? had.has(s.member_id) : allHad,
             behind: missing(s.member_id),
             // Pro Eintrag und Empfänger ein anderer Text, aber stabil.
             seed: ((entry.id || 0) * 2654435761 + (s.member_id || 0) * 97) >>> 0,
@@ -400,11 +412,14 @@ export default {
           all("SELECT id,entry_id,member_id,text,created FROM comments ORDER BY id"),
           all("SELECT id,plan_id,member_id,text,created FROM plan_comments WHERE plan_id IN (SELECT id FROM plans WHERE date >= date('now','-1 day')) ORDER BY id"),
         ]);
+        const extra = extraEntries(entries);
         const said = (p, yes) => joins.filter((j) => j.plan_id === p.id && (j.status === "no") !== yes).map((j) => j.member_id);
         return json({
           settings,
           members,
-          entries,
+          // extra: zusätzliche Einheit am selben Tag, zählt nicht. Der Wert ist
+          // die id der Einheit, die für diese Person an dem Tag zählt.
+          entries: entries.map((e) => (extra.has(e.id) ? { ...e, extra: extra.get(e.id) } : e)),
           expenses,
           plans: plans.map((p) => ({ ...p, joined: said(p, true), declined: said(p, false) })),
           planComments,
@@ -478,7 +493,7 @@ export default {
 
         ctx.waitUntil(
           notify(env, db,
-            { id, kind, note, sport, member_id: memberId, meta: meta ? JSON.parse(meta) : null,
+            { id, date, kind, note, sport, member_id: memberId, meta: meta ? JSON.parse(meta) : null,
               crew: names.length, crewIds: [memberId, ...withIds.map((x) => x.id)] },
             who, clean(body.device, 64)
           ).catch((e) => console.log("notify failed", String(e)))
@@ -643,6 +658,10 @@ export default {
           const { date } = await db.prepare("SELECT date FROM entries WHERE id=?").bind(post.key).first();
           const settings = await loadSettings(db);
           const icon = await iconOf(db, post.author);
+          // Wer an dem Tag noch eine andere Einheit hat - pro Tag zählt nur eine.
+          const { results: sameDay } = await db
+            .prepare("SELECT DISTINCT member_id FROM entries WHERE date=? AND kind!='sick' AND id!=? AND (group_id IS NULL OR group_id IS NOT (SELECT group_id FROM entries WHERE id=?))")
+            .bind(date, post.key, post.key).all();
           const stayed = post.crew.filter((id) => !removed.includes(id));
           const names = (list) => list.map((id) => people.find((p) => p.id === id)?.name).filter(Boolean);
           await pushTo(env, db, people.map((p) => p.id), clean(body.device, 64), (rid) => {
@@ -652,7 +671,7 @@ export default {
               ...crewChangedMessage({
                 added: names(others(added)), removed: names(others(removed)), role,
                 crew: [...names(others(role === "added" ? [...stayed, ...added] : stayed)), ...(stayed.includes(rid) ? ["dir"] : [])],
-                sport: post.sport, date, today: localToday(settings.tz) }),
+                sport: post.sport, date, today: localToday(settings.tz), other: sameDay.some((o) => o.member_id === rid) }),
               icon, tag: "entry-" + post.key, url: "/#feed",
             };
           });
@@ -1050,7 +1069,7 @@ async function syncMember(env, db, memberId, ctx) {
 
     added.push({ member: member.name, sport: m.sport, date: m.date, minutes: m.minutes });
     const sending = notify(env, db,
-      { id: res.meta.last_row_id, kind: "workout", note: m.note, sport: m.sport, member_id: member.id, meta: m.meta },
+      { id: res.meta.last_row_id, date: m.date, kind: "workout", note: m.note, sport: m.sport, member_id: member.id, meta: m.meta },
       member.name, "import").catch((e) => console.log("notify", String(e)));
     if (ctx) ctx.waitUntil(sending); else await sending;
   }
