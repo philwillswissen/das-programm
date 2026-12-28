@@ -22,8 +22,8 @@ gemeinsame Kasse. Von dem Geld gibt es dann Grillen, Ausflüge oder was sonst an
 - **Ändern und Löschen** – Jeder Eintrag im Feed lässt sich nachträglich korrigieren
   (Sportart, Datum, Kommentar, Einheit ↔ Krankmeldung) oder löschen. Bei einer
   gemeinsamen Einheit gilt die Änderung für alle, die dabei waren. Über
-  „Leute ergänzen“ kommen nachträglich Mitmacher dazu, auch bei automatisch
-  übernommenen Einheiten; sie bekommen die Einheit gutgeschrieben und eine Nachricht.
+  „Leute ergänzen oder entfernen“ lässt sich nachträglich ändern, wer dabei war, auch bei automatisch
+  übernommenen Einheiten; Ergänzte bekommen die Einheit gutgeschrieben, und alle erfahren davon.
 - **Push** – Alle anderen Geräte bekommen eine Benachrichtigung, sobald jemand etwas
   einträgt. Die Nachricht lädt zum Mitmachen ein statt Protokoll zu führen, nennt die
   Werte der Einheit und feiert gemeinsame Runden; wer selbst dabei war, bekommt

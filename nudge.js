@@ -388,15 +388,26 @@ export function commentMessage({ who, text, sport, kind, crew = 1, mine = false,
 }
 
 /**
- * Push an jemanden, der bei einer schon eingetragenen Einheit nachträglich
- * als Mitmacher ergänzt wurde.
+ * Push, wenn sich nachträglich ändert, wer bei einer Einheit dabei war. Die
+ * Ergänzten erfahren, dass sie nichts mehr eintragen müssen, die Entfernten,
+ * dass die Einheit für sie nicht mehr zählt, alle anderen den neuen Stand.
+ *
+ * @param added    Namen der Ergänzten
+ * @param removed  Namen der Entfernten
+ * @param crew     Namen der Übrigen, die dabei waren ("dir" für den Empfänger)
+ * @param role     was mit dem Empfänger selbst passiert ist: "added", "removed" oder ""
  */
-export function crewAddedMessage({ names, sport, date, today }) {
-  const gestern = whenText(today, date) === "morgen";
-  return {
-    title: "🙌 Du warst dabei",
-    body: `${sport || "Sporteinheit"} mit ${nameList(names, 3)} ${gestern ? "gestern" : whenText(date, today)}: Du wurdest ergänzt, die Einheit zählt jetzt auch für dich.`,
-  };
+export function crewChangedMessage({ added = [], removed = [], crew, sport, date, today, role = "" }) {
+  const when = whenText(today, date) === "morgen" ? "gestern" : whenText(date, today);
+  const was = `${sport || "Sporteinheit"} mit ${nameList(crew, 3)} ${when}`;
+  if (role === "added")
+    return { title: "🙌 Du warst dabei", body: `${was}: Die Einheit zählt jetzt auch für dich, du musst nichts mehr eintragen.` };
+  if (role === "removed")
+    return { title: `Du wurdest bei ${sport || "einer Einheit"} entfernt`, body: `${was}: Die Einheit zählt nicht mehr für dich.` };
+  const weg = removed.length ? `${nameList(removed, 3)} ${removed.length > 1 ? "waren" : "war"} doch nicht dabei` : "";
+  return added.length
+    ? { title: `🙌 ${nameList(added, 3)} ${added.length > 1 ? "waren" : "war"} auch dabei`, body: `${was}.${weg ? ` ${weg}.` : ""}` }
+    : { title: weg, body: `${was}.` };
 }
 
 /* ---------- Vorschläge für gemeinsame Einheiten ---------- */
