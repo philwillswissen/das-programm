@@ -19,7 +19,8 @@ const today = () => new Date().toISOString().slice(0, 10);
   const members = [{ id: 1, name: "Anna" }, { id: 2, name: "Ben" }];
   const settings = { required: 2, fine: 20, sickMax: 2, start: monday(3), bonus: 0 };
   // Anna verpasst zwei Wochen, Ben eine.
-  const entries = [{ member_id: 2, date: monday(2), kind: "workout" }, { member_id: 2, date: monday(2), kind: "workout" }];
+  const dienstag = new Date(Date.parse(monday(2)) + 864e5).toISOString().slice(0, 10);
+  const entries = [{ member_id: 2, date: monday(2), kind: "workout" }, { member_id: 2, date: dienstag, kind: "workout" }];
   const expenses = [
     { id: 1, member_id: 1, amount: 60, date: today(), title: "Grillen" },
     { id: 2, member_id: null, amount: 10, date: today(), title: "Kohle" },

@@ -1,6 +1,6 @@
 // Guthaben: sammeln nach Stufen, Deckel, automatisch einsetzen, Grenzen,
 // Sonntagsmeldung.
-const { settle, creditsEarned, MAX_CREDITS, stepsOf, capOf } = require("../stats.js");
+const { settle, weekOf, creditsEarned, MAX_CREDITS, stepsOf, capOf } = require("../stats.js");
 const { chromium, devices } = require("/opt/node-tools/node_modules/playwright");
 const BASE = process.env.BASE || "http://127.0.0.1:8787";
 require("../scripts/guard.cjs").requireScratchTarget(BASE);
@@ -13,10 +13,12 @@ const api = (p, method = "GET", body) =>
 
 const S = (o = {}) => ({ required: 2, fine: 20, sickMax: 2, start: "2026-10-05", bonus: 1, bonusCost: 3, bonusSince: "", currency: "€", ...o });
 const M = [{ id: 1, name: "A", joined: "2026-10-05" }];
+// Pro Tag zählt eine Einheit, deshalb verteilt sich "work" ab Montag auf die Woche.
+const tag = (iso, n) => new Date(Date.parse(iso) + Math.min(n, 6) * 864e5).toISOString().slice(0, 10);
 const mk = (weeks) => {
   const e = [];
   for (const [date, spec] of Object.entries(weeks)) {
-    for (let i = 0; i < (spec.work || 0); i++) e.push({ member_id: 1, date, kind: "workout", units: 1 });
+    for (let i = 0; i < (spec.work || 0); i++) e.push({ member_id: 1, date: tag(weekOf(date), i), kind: "workout", units: 1 });
     if (spec.sick) e.push({ member_id: 1, date, kind: "sick", units: spec.sick });
   }
   return e;
@@ -121,9 +123,9 @@ const W = ["2026-10-05", "2026-10-12", "2026-10-19", "2026-10-26", "2026-11-02",
   const r2 = settle({ members: M, entries: mk({ ...vorwochen, [todayIso]: { work: 4 } }),
     settings: S({ start: monday(2) }), today: todayIso })[1];
   ok(r2.week.canRescue === false && r2.pending === 1.5, "wer schon durch ist, sammelt stattdessen (+" + r2.pending + ")");
-  const r3 = settle({ members: M, entries: mk({ ...vorwochen, [todayIso]: { work: 9 } }),
+  const r3 = settle({ members: M, entries: mk({ ...vorwochen, [todayIso]: { work: 7 } }),
     settings: S({ start: monday(2) }), today: todayIso })[1];
-  ok(r3.pending === 1.8, "auch neun Einheiten bringen nur 1,8 (" + r3.pending + ")");
+  ok(r3.pending === 1.8, "auch sieben Einheiten bringen nur 1,8 (" + r3.pending + ")");
   ok(r3.maxCredits === 9, "der Deckel steht im Ergebnis");
 
   console.log("\n== Im Worker ==");
@@ -133,7 +135,7 @@ const W = ["2026-10-05", "2026-10-12", "2026-10-19", "2026-10-26", "2026-11-02",
   await api("settings", "POST", { bonusSince: monday(2) });
   const anna = (await api("member", "POST", { name: "Anna", joined: monday(2) })).data.id;
   for (const back of [2, 1]) for (let i = 0; i < 4; i++)
-    await api("entry", "POST", { member_id: anna, date: monday(back), kind: "workout", sport: "Laufen", device: "x" });
+    await api("entry", "POST", { member_id: anna, date: tag(monday(back), i), kind: "workout", sport: "Laufen", device: "x" });
   await api("entry", "POST", { member_id: anna, date: todayIso, kind: "workout", sport: "Laufen", device: "x" });
 
   let st = (await api("state")).data;

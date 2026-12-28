@@ -69,7 +69,7 @@ const plus = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   console.log("\n== Gemeinsame Einheit: einer trägt ein ==");
   received.length = 0;
   const grp = await api("entry", "POST", {
-    member_id: anna, date: today(), kind: "workout", sport: "Bouldern",
+    member_id: anna, date: plus(-1), kind: "workout", sport: "Bouldern",   // gestern: pro Tag zählt nur eine
     note: "Halle, zu dritt", with: [ben, chris], device: "dAnna",
   });
   ok(grp.data.group === 3, "ein Eintrag wird für drei Personen angelegt");
@@ -203,10 +203,12 @@ const plus = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
     ok(/\?|schau|zieh|zusammen|funke/i.test(toBen.body), "stattdessen eine Einladung: „" + toBen.body + "“");
   }
   // Ben holt auf, dann darf nichts mehr angehängt werden
+  // (zwei verschiedene Tage dieser Woche, pro Tag zählt nur eine Einheit)
+  const andererTag = plus(dow ? -1 : 1);
   await api("entry", "POST", { member_id: ben, date: today(), kind: "workout", sport: "Laufen", device: "dBen" });
-  await api("entry", "POST", { member_id: ben, date: today(), kind: "workout", sport: "Laufen", device: "dBen" });
+  await api("entry", "POST", { member_id: ben, date: andererTag, kind: "workout", sport: "Laufen", device: "dBen" });
   received.length = 0;
-  await api("entry", "POST", { member_id: anna, date: today(), kind: "workout", sport: "Laufen", device: "dAnna" });
+  await api("entry", "POST", { member_id: anna, date: andererTag, kind: "workout", sport: "Laufen", device: "dAnna" });
   await sleep(1500);
   const after = await decrypt(dBen, received.find((r) => r.path === "/ben").body);
   ok(!/fehl/i.test(after.body), "wer sein Ziel hat, wird nicht gestupst: „" + after.body + "“");
@@ -429,14 +431,14 @@ const plus = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
   // Zu einer Einheit ohne Bild - etwa einer automatisch uebernommenen - soll
   // sich eines nachtragen lassen.
   // Die Karte mittig holen, sonst liegt der Knopf unter der Leiste unten.
-  await page.locator('.post:has-text("Volleyball") button[title="Aktionen"]').evaluate((b) => b.scrollIntoView({ block: "center" }));
-  await page.locator('.post:has-text("Volleyball") button[title="Aktionen"]').click();
+  await page.locator('.post:has(.act:has-text("Volleyball")) > .who button[title="Aktionen"]').evaluate((b) => b.scrollIntoView({ block: "center" }));
+  await page.locator('.post:has(.act:has-text("Volleyball")) > .who button[title="Aktionen"]').click();
   await page.waitForSelector("#form.on");
   ok(await page.locator('#form button:has-text("Foto hinzuf\u00fcgen")').isVisible(),
      "Eintraege ohne Bild bieten an, eines hinzuzuf\u00fcgen");
   await page.click('#form button:has-text("Abbrechen")');
   await page.waitForFunction(() => !document.getElementById("form").classList.contains("on"));
-  await page.locator('.post:has-text("Tanzen") button[title="Aktionen"]').click();
+  await page.locator('.post:has(.act:has-text("Tanzen")) > .who button[title="Aktionen"]').click();
   await page.waitForSelector("#form.on");
   ok(await page.locator('#form button:has-text("Foto tauschen")').isVisible(),
      "und Eintraege mit Bild, es zu tauschen");

@@ -33,7 +33,7 @@ export function parseMeta(metaJson) {
 }
 
 const EMPTY = () => ({
-  sessions: 0, sick: 0, withData: 0, secs: 0, km: 0, climb: 0, kcal: 0,
+  sessions: 0, extras: 0, sick: 0, withData: 0, secs: 0, km: 0, climb: 0, kcal: 0,
   hrSum: 0, hrCount: 0,
   sports: new Map(), weekdays: [0, 0, 0, 0, 0, 0, 0], byWeek: new Map(),
   days: new Set(), together: 0, longestKm: null, longestTime: null,
@@ -43,9 +43,12 @@ const EMPTY = () => ({
 // Bestmarke merken - nur aus dem, was wirklich eingetragen wurde, nie geschätzt.
 const mark = (entry, value) => ({ value, sport: entry.sport || null, date: entry.date, member_id: entry.member_id });
 
-function add(acc, entry, m) {
+// counts: ist das die Einheit, die an diesem Tag zählt? Weitere am selben Tag
+// stehen bei Sportarten, Bestmarken und "gemeinsam" mit drin, zählen aber nicht
+// als Einheit - weder insgesamt noch in der Woche oder beim Wochentag.
+function add(acc, entry, m, counts) {
   if (entry.kind === "sick") { acc.sick += entry.units || 1; return; }
-  acc.sessions++;
+  if (counts) acc.sessions++; else acc.extras++;
   if (m.hasData) acc.withData++;
   acc.secs += m.secs;
   acc.km += m.km;
@@ -63,12 +66,14 @@ function add(acc, entry, m) {
   if (m.km > (acc.longestKm?.value || 0)) acc.longestKm = mark(entry, m.km);
   if (m.secs > (acc.longestTime?.value || 0)) acc.longestTime = mark(entry, m.secs);
 
-  // 0 = Montag
-  const day = (new Date(entry.date + "T12:00:00Z").getUTCDay() + 6) % 7;
-  acc.weekdays[day]++;
+  if (counts) {
+    // 0 = Montag
+    const day = (new Date(entry.date + "T12:00:00Z").getUTCDay() + 6) % 7;
+    acc.weekdays[day]++;
 
-  const w = weekOf(entry.date);
-  acc.byWeek.set(w, (acc.byWeek.get(w) || 0) + 1);
+    const w = weekOf(entry.date);
+    acc.byWeek.set(w, (acc.byWeek.get(w) || 0) + 1);
+  }
 
   if (!acc.first || entry.date < acc.first) acc.first = entry.date;
   if (!acc.last || entry.date > acc.last) acc.last = entry.date;
@@ -84,6 +89,7 @@ function finish(acc, weeksBack, memberCount = 1) {
   }
   return {
     sessions: acc.sessions,
+    extras: acc.extras,
     sick: acc.sick,
     withData: acc.withData,
     hours: Math.round((acc.secs / 3600) * 10) / 10,
@@ -132,18 +138,24 @@ export function report({ members, entries, settings, today, span = 12 }) {
   const team = EMPTY();
   const teamWeeks = new Map();            // Woche -> { memberId: Einheiten }
   const groups = new Set();
+  const counted = new Set();              // Person und Tag, die schon gezählt sind
 
   for (const e of entries) {
     const w = weekOf(e.date);
     if (w < teamFrom) continue;
     const m = parseMeta(e.meta);
     const acc = (memberFrom.get(e.member_id) ?? teamFrom) <= w ? perMember.get(e.member_id) : null;
-    if (acc) add(acc, e, m);
-    add(team, e, m);
+    const day = e.member_id + "|" + e.date;
+    const counts = e.kind !== "sick" && !counted.has(day);
+    if (counts) counted.add(day);
+    if (acc) add(acc, e, m, counts);
+    add(team, e, m, counts);
     if (e.kind !== "sick") {
-      const row = teamWeeks.get(w) || {};
-      row[e.member_id] = (row[e.member_id] || 0) + 1;
-      teamWeeks.set(w, row);
+      if (counts) {
+        const row = teamWeeks.get(w) || {};
+        row[e.member_id] = (row[e.member_id] || 0) + 1;
+        teamWeeks.set(w, row);
+      }
       if (e.group_id) groups.add(e.group_id);
     }
   }

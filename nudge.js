@@ -254,8 +254,10 @@ const zahlwort = (n) => ["null", "allein", "zweit", "dritt", "viert", "fünft", 
  * @param crew    wie viele zusammen unterwegs waren
  * @param yours   war der Empfänger selbst dabei?
  * @param behind  wie viele Einheiten dem Empfänger noch fehlen (0 = keine)
+ * @param extra   gab es an dem Tag schon eine Einheit? Pro Tag zählt nur eine.
+ *                Gemeint ist der Empfänger, wenn er dabei war, sonst alle, die es waren.
  */
-export function entryMessage({ who, kind, sport, note, meta, crew = 1, yours = false, behind = 0, seed = 0 }) {
+export function entryMessage({ who, kind, sport, note, meta, crew = 1, yours = false, behind = 0, extra: again = false, seed = 0 }) {
   if (kind === "sick") {
     return pick([
       `${who} hat sich für diese Woche krankgemeldet. Gute Besserung!`,
@@ -268,12 +270,23 @@ export function entryMessage({ who, kind, sport, note, meta, crew = 1, yours = f
   const extra = detail ? ` ${detail}.` : note ? ` „${note.slice(0, 60)}“` : "";
 
   // Wer selbst dabei war, bekommt eine Bestätigung statt einer Einladung.
+  if (yours && crew > 1 && again)
+    return `Eure Runde ${act} ist eingetragen. 🙌 Du hattest an dem Tag schon eine Einheit, sie zählt für dich nicht extra.`;
   if (yours && crew > 1) {
     return pick([
       `Eure Runde ${act} ist eingetragen – zählt auch für dich. 🙌`,
       `${act} zu ${zahlwort(crew)} ist drin. Zählt für dich mit. 🙌`,
       `Eingetragen: ${act}, gemeinsam.${extra} Zählt auch für dich. 🙌`,
     ], seed);
+  }
+
+  // Noch eine Einheit am selben Tag: erzählen ja, aber nicht als neuen Punkt.
+  if (again) {
+    const mehr = crew > 1 ? "haben" : "hat";
+    return `${pick([
+      `${who} ${mehr} noch ${act} drangehängt.`,
+      `Noch nicht genug: ${who} ${mehr} auch noch ${act} gemacht.`,
+    ], seed)}${extra} Zählt nicht extra, Respekt gibt's trotzdem. 💪`;
   }
 
   // Gemeinsamer Sport ist das Beste, was die Gruppe tun kann - das darf man feiern.
@@ -396,14 +409,19 @@ export function commentMessage({ who, text, sport, kind, crew = 1, mine = false,
  * @param removed  Namen der Entfernten
  * @param crew     Namen der Übrigen, die dabei waren ("dir" für den Empfänger)
  * @param role     was mit dem Empfänger selbst passiert ist: "added", "removed" oder ""
+ * @param other    hat der Empfänger an dem Tag noch eine andere Einheit? Pro Tag zählt nur eine.
  */
-export function crewChangedMessage({ added = [], removed = [], crew, sport, date, today, role = "" }) {
+export function crewChangedMessage({ added = [], removed = [], crew, sport, date, today, role = "", other = false }) {
   const when = whenText(today, date) === "morgen" ? "gestern" : whenText(date, today);
   const was = `${sport || "Sporteinheit"} mit ${nameList(crew, 3)} ${when}`;
   if (role === "added")
-    return { title: "🙌 Du warst dabei", body: `${was}: Die Einheit zählt jetzt auch für dich, du musst nichts mehr eintragen.` };
+    return { title: "🙌 Du warst dabei", body: other
+      ? `${was}: Steht jetzt auch bei dir. Du hast an dem Tag schon eine Einheit, sie zählt nicht extra.`
+      : `${was}: Die Einheit zählt jetzt auch für dich, du musst nichts mehr eintragen.` };
   if (role === "removed")
-    return { title: `Du wurdest bei ${sport || "einer Einheit"} entfernt`, body: `${was}: Die Einheit zählt nicht mehr für dich.` };
+    return { title: `Du wurdest bei ${sport || "einer Einheit"} entfernt`, body: other
+      ? `${was}: Dein Tag zählt trotzdem, du hast da noch eine andere Einheit.`
+      : `${was}: Die Einheit zählt nicht mehr für dich.` };
   const weg = removed.length ? `${nameList(removed, 3)} ${removed.length > 1 ? "waren" : "war"} doch nicht dabei` : "";
   return added.length
     ? { title: `🙌 ${nameList(added, 3)} ${added.length > 1 ? "waren" : "war"} auch dabei`, body: `${was}.${weg ? ` ${weg}.` : ""}` }

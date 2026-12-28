@@ -14,6 +14,10 @@ gemeinsame Kasse. Von dem Geld gibt es dann Grillen, Ausflüge oder was sonst an
   Solange Push auf dem Gerät aus ist, steht dort eine Aufforderung zum Einschalten.
 - **Feed** – nach Tagen gruppiert: wer wann was gemacht hat, mit Kommentar, Foto und
   den Werten aus einer hochgeladenen GPX- oder TCX-Datei.
+- **Eine Einheit pro Tag** – Pro Person und Tag zählt eine Einheit (`extraEntries()` in
+  `stats.js`). Weitere stehen mit auf der Feedkarte des Tages, gekennzeichnet mit „zählt nicht
+  extra“, und tauchen bei den Sportarten auf. War jemand dabei, für den sie zählt, bleiben
+  sie ein eigener Beitrag.
 - **Eintrag** – Person, Sporteinheit oder Krankmeldung, Datum, Kommentar, dazu optional
   ein Foto oder eine Aktivitätsdatei (**GPX** und **TCX** aus Strava, Garmin, Komoot).
   Distanz, Dauer, Tempo, Puls und Kalorien werden daraus übernommen. Die Sportart

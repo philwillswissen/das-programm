@@ -13,6 +13,9 @@ const api = (p, method = "GET", body) =>
 
 const monday = (back) => { const d = new Date(); d.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7) - 7 * back); return d.toISOString().slice(0, 10); };
 
+// Pro Tag zählt eine Einheit - mehrere in einer Woche liegen an verschiedenen Tagen.
+const tag = (iso, n) => new Date(Date.parse(iso) + n * 864e5).toISOString().slice(0, 10);
+
 (async () => {
   console.log("\n== Wochen und Serien ==");
   const M = [{ id: 1, name: "A", joined: monday(5) }];
@@ -22,7 +25,7 @@ const monday = (back) => { const d = new Date(); d.setUTCDate(d.getUTCDate() - (
     const e = [];
     muster.forEach((voll, i) => {
       const date = monday(muster.length - 1 - i);
-      for (let k = 0; k < (voll ? 2 : 1); k++) e.push({ member_id: 1, date, kind: "workout" });
+      for (let k = 0; k < (voll ? 2 : 1); k++) e.push({ member_id: 1, date: tag(date, k), kind: "workout" });
     });
     return e;
   };
@@ -43,7 +46,7 @@ const monday = (back) => { const d = new Date(); d.setUTCDate(d.getUTCDate() - (
 
   console.log("\n== Die erste Woche der echten Gruppe ==");
   // So stand es am 2.12.2026: Woche ab 23.11. abgeschlossen, alle mit mindestens
-  // zwei Einheiten, Philipp mit fünf. Die laufende Woche hat schon Einträge.
+  // zwei Einheiten, Philipp mit fünf an vier Tagen (Sonntag zwei). Die laufende Woche hat schon Einträge.
   {
     const G = [["Franz", 96], ["Philipp", 97], ["Simone", 98], ["Svenja", 99]].map(([name, id]) => ({ id, name, joined: "2026-11-24" }));
     const e = (id, ...dates) => dates.map((date) => ({ member_id: id, date, kind: "workout" }));
@@ -57,9 +60,9 @@ const monday = (back) => { const d = new Date(); d.setUTCDate(d.getUTCDate() - (
       bonusSince: "2026-11-24", creditSteps: [1, 0.5, 0.3], creditMax: 9 };
     const g = settle({ members: G, entries, settings: set, today: "2026-12-02" });
     ok(G.every((m) => g[m.id].weeksDone === 1 && g[m.id].weeks === 1), "alle haben die erste Woche geschafft (1/1)");
-    ok(g[97].sessions === 6 && g[96].sessions === 3 && g[98].sessions === 2,
+    ok(g[97].sessions === 5 && g[96].sessions === 3 && g[98].sessions === 2,
        "Einheiten zählen seit dem Start, nicht nur diese Woche (" + G.map((m) => g[m.id].sessions).join("/") + ")");
-    ok(g[97].credits === 1.8, "Philipps fünf Einheiten bringen 1 + 0,5 + 0,3 Guthaben (" + g[97].credits + ")");
+    ok(g[97].credits === 1.5, "Philipps vier Tage bringen 1 + 0,5 Guthaben, die zweite Einheit am Sonntag nichts (" + g[97].credits + ")");
     ok(g[96].credits === 0 && g[99].credits === 0, "wer genau das Ziel schafft, sammelt nichts");
   }
 
@@ -72,13 +75,13 @@ const monday = (back) => { const d = new Date(); d.setUTCDate(d.getUTCDate() - (
   // Anna: wenige Wochen, aber viele Einheiten. Ben: mehr Wochen, weniger Einheiten.
   const anna = (await api("member", "POST", { name: "Anna", joined: monday(3) })).data.id;
   const ben = (await api("member", "POST", { name: "Ben", joined: monday(3) })).data.id;
-  const eintrag = (id, back, n) => Promise.all(Array.from({ length: n }, () =>
-    api("entry", "POST", { member_id: id, date: monday(back), kind: "workout", sport: "Laufen", device: "x" })));
-  await eintrag(anna, 3, 8);          // eine Woche, viele Einheiten
+  const eintrag = (id, back, n) => Promise.all(Array.from({ length: n }, (_, i) =>
+    api("entry", "POST", { member_id: id, date: tag(monday(back), i), kind: "workout", sport: "Laufen", device: "x" })));
+  await eintrag(anna, 3, 7);          // eine Woche, viele Einheiten
   for (const b of [3, 2, 1]) await eintrag(ben, b, 2);   // drei Wochen sauber durch
 
   const st = (await api("state")).data.stats;
-  ok(st[anna].sessions === 8 && st[anna].weeksDone === 1, "Anna: viele Einheiten, eine Woche");
+  ok(st[anna].sessions === 7 && st[anna].weeksDone === 1, "Anna: viele Einheiten, eine Woche");
   ok(st[ben].sessions === 6 && st[ben].weeksDone === 3, "Ben: weniger Einheiten, drei Wochen");
   ok(st[ben].bestStreak === 3, "Bens Rekord steht bei 3 (" + st[ben].bestStreak + ")");
 
@@ -129,7 +132,7 @@ const monday = (back) => { const d = new Date(); d.setUTCDate(d.getUTCDate() - (
   const s1 = (await api("state")).data;
   ok(s1.settings.start === monday(3), "der Start ist der erste Beitritt (" + s1.settings.start + ")");
   ok(s1.stats[ben].weeksDone === 3 && s1.stats[ben].weeks === 3, "die abgeschlossenen Wochen bleiben (" + s1.stats[ben].weeksDone + "/" + s1.stats[ben].weeks + ")");
-  ok(s1.stats[anna].sessions === 8, "die Einheiten der Vorwochen zählen weiter (" + s1.stats[anna].sessions + ")");
+  ok(s1.stats[anna].sessions === 7, "die Einheiten der Vorwochen zählen weiter (" + s1.stats[anna].sessions + ")");
 
   await page.reload({ waitUntil: "networkidle" });
   await karte.waitFor();
@@ -158,7 +161,7 @@ const monday = (back) => { const d = new Date(); d.setUTCDate(d.getUTCDate() - (
   ok(/^4\. Anna/.test(zeile("Anna")), "danach wird Platz 3 übersprungen (" + zeile("Anna") + ")");
   // Gleichstand weiter hinten: Emil wie Anna -> beide 4.
   const emil = (await api("member", "POST", { name: "Emil", joined: monday(3) })).data.id;
-  await eintrag(emil, 3, 8);
+  await eintrag(emil, 3, 7);
   await page.reload({ waitUntil: "networkidle" });
   await karte.waitFor();
   z = await zeilen();

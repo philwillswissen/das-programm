@@ -210,7 +210,7 @@ let dev;
   ok(!res.data.nudges.some((n) => n.member === "Anna"), "außerhalb des Zeitfensters passiert nichts");
 
   await api("entry", "POST", { member_id: anna, date: thursday, kind: "workout", sport: "Laufen", device: "x" });
-  await api("entry", "POST", { member_id: anna, date: thursday, kind: "workout", sport: "Laufen", device: "x" });
+  await api("entry", "POST", { member_id: anna, date: monday, kind: "workout", sport: "Laufen", device: "x" });
   res = await api("nudges", "POST", { now: atBerlin(dayA, slotA.hour), force: "start" });
   ok(!res.data.nudges.some((n) => n.member === "Anna"), "wer sein Ziel hat, bekommt nichts");
   ok(res.data.nudges.some((n) => n.member === "Ben"), "Ben hat noch nichts und bekommt einen Schubs");

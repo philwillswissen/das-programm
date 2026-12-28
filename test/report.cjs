@@ -62,7 +62,8 @@ const day = (back) => new Date(Date.now() - back * 864e5).toISOString().slice(0,
   ok(r.team.perMember.length === 2, "jede Person steht in der Übersicht");
   ok(r.members[1].weekdays.reduce((a, b) => a + b, 0) === 3, "Wochentage summieren sich auf die Einheiten");
   ok(r.team.stacked.length === 12, "gestapelter Verlauf über zwölf Wochen");
-  const lastWeek = r.team.stacked[r.team.stacked.length - 1];
+  const heute = report({ members, entries: [...entries, { ...entries[0], date: day(0) }], settings: { required: 2, start: day(30) }, today: day(0) });
+  const lastWeek = heute.team.stacked.at(-1);
   ok(Object.values(lastWeek.byMember).reduce((a, b) => a + b, 0) >= 1, "die laufende Woche ist gefüllt");
   ok(r.members[1].avgMinutes === 45, "Durchschnittsdauer nur aus Einheiten mit Messwerten (" + r.members[1].avgMinutes + ")");
   const leer = report({ members, entries: [], settings: { required: 2, start: day(30) }, today: day(0) });

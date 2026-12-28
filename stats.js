@@ -12,14 +12,44 @@ export const addWeeks = (w, n) => {
   return d.toISOString().slice(0, 10);
 };
 
+/**
+ * Pro Person und Tag zählt genau eine Einheit. Alles, was am selben Tag noch
+ * dazukommt, bleibt im Feed und bei den Sportarten stehen, bringt aber nichts
+ * extra. Krankmeldungen betrifft das nicht.
+ *
+ * Als gezählt gilt die gemeinsame Einheit, wenn es eine gibt, sonst die zuerst
+ * eingetragene. Für die Abrechnung ist das egal, für die Anzeige nicht: So
+ * steht die gemeinsame Runde vorn und das allein Gemachte darunter.
+ *
+ * @returns {Map<number, number>} id der zusätzlichen Einheit -> id der gezählten
+ */
+export function extraEntries(entries) {
+  const days = new Map();
+  for (const e of entries) {
+    if (e.kind === "sick") continue;
+    const key = e.member_id + "|" + e.date;
+    if (!days.has(key)) days.set(key, []);
+    days.get(key).push(e);
+  }
+  const out = new Map();
+  for (const list of days.values()) {
+    if (list.length < 2) continue;
+    const [main, ...rest] = list.sort((a, b) => !!b.group_id - !!a.group_id || a.id - b.id);
+    for (const e of rest) out.set(e.id, main.id);
+  }
+  return out;
+}
+
 // Was in einer Woche zusammenkommt, bevor Guthaben ins Spiel kommt.
 function rawWeek(entries, memberId, week, sickMax) {
-  let done = 0, sickUnits = 0;
+  const days = new Set();                 // eine Einheit pro Tag
+  let sickUnits = 0;
   for (const e of entries) {
     if (e.member_id !== memberId || weekOf(e.date) !== week) continue;
     if (e.kind === "sick") sickUnits += e.units || 1;
-    else done++;
+    else days.add(e.date);
   }
+  const done = days.size;
   return { done, sickUnits, base: done + Math.min(sickUnits, sickMax) };
 }
 
@@ -122,9 +152,10 @@ export function settle({ members, entries, expenses = [], settings, today }) {
     out[m.id] = {
       // Nur was seit dem Start der Challenge passiert ist - und nicht, bevor
       // die Person dabei war.
-      sessions: entries.filter(
+      // Je Tag zählt eine Einheit.
+      sessions: new Set(entries.filter(
         (e) => e.member_id === m.id && e.kind !== "sick" && weekOf(e.date) >= from
-      ).length,
+      ).map((e) => e.date)).size,
       weeks, missed, saved, spent,
       weeksDone: weeks - missed,          // erfolgreich abgeschlossene Wochen
       bestStreak: best,
