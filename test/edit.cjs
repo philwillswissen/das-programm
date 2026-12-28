@@ -129,20 +129,28 @@ const act = async (page, text, label) => {
   await page.click('nav a[href="#feed"]');
   await page.waitForSelector('.post:has-text("Wandern")');
   await act(page, "Wandern", "Leute ergänzen");
-  await page.waitForSelector("[data-add]");
-  ok((await page.locator("[data-add]").allTextContents()).join() === "Ben", "zur Wahl steht nur, wer noch nicht dabei ist");
+  await page.waitForSelector("[data-crewedit]");
+  ok((await page.locator("[data-crewedit]").allTextContents()).join() === "Ben", "zur Wahl steht nur, wer noch nicht dabei ist");
   ok(await page.isDisabled("#crewSave"), "ohne Auswahl lässt sich nichts speichern");
-  await page.click(`[data-add="${ben}"]`);
+  await page.click(`[data-crewedit="${ben}"]`);
   ok(/Ben hat an dem Tag schon einen Eintrag \(Tennis\)/.test(await page.textContent("#crewHint")), "ein eigener Eintrag am selben Tag wird erwähnt");
   await page.waitForTimeout(400);
   if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + "/ergaenzen.png" });
   await page.click("#crewSave");
   await page.waitForSelector('.post:has-text("Anna & Ben"):has-text("Wandern")');
   ok(true, "im Feed steht danach „Anna & Ben“");
-  await page.locator('.post:has-text("Wandern") button[title="Aktionen"]').click();
-  await page.waitForSelector("#form.on .actions");
-  ok(!(await page.$('#form button:has-text("Leute ergänzen")')), "sind alle dabei, verschwindet der Knopf");
-  await page.click('#form button:has-text("Abbrechen")');
+  await page.waitForFunction(() => !document.getElementById("form").innerHTML);
+  await act(page, "Wandern", "Leute ergänzen oder entfernen");
+  const benKnopf = `[data-crewedit="${ben}"]`;
+  await page.waitForSelector(benKnopf);
+  ok(await page.getAttribute(benKnopf, "aria-pressed") === "true", "wer dabei ist, ist beim nächsten Mal schon angewählt");
+  await page.click(benKnopf);
+  ok(/Für Ben zählt die Einheit dann nicht mehr/.test(await page.textContent("#crewHint")), "Abwählen sagt, was passiert");
+  await page.waitForTimeout(400);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + "/entfernen.png" });
+  await page.click("#crewSave");
+  await page.waitForFunction(() => ![...document.querySelectorAll(".post")].some((p) => p.textContent.includes("Anna & Ben")));
+  ok((await api("state")).data.entries.filter((x) => x.sport === "Wandern").length === 1, "danach steht nur noch Anna drin");
 
   console.log("\n== Foto tauschen ==");
   // Fotos liegen lange im Browser-Cache. Wer eines tauscht, muss danach das

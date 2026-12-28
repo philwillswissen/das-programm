@@ -1356,56 +1356,64 @@ function postMenu(id) {
   const was = e.kind === "sick" ? "Krankmeldung" : (e.sport || "Sporteinheit");
   openSheet(`<div class="actions"><h3>${esc(was)}</h3><div class="sub">${relDay(e.date)}</div>
     <button onclick="closeSheet();editEntry(${id})">✎ Ändern</button>
-    ${e.kind === "sick" || D.members.every(m => crew.some(x => x.member_id === m.id)) ? "" : `<button onclick="openCrewAdd(${id})">👥 Leute ergänzen</button>`}
+    ${e.kind === "sick" || D.members.length < 2 ? "" : `<button onclick="openCrewEdit(${id})">👥 Leute ergänzen oder entfernen</button>`}
     ${e.kind === "sick" ? "" : `<button onclick="closeSheet();pickPhoto(${photoId})">📷 ${withPhoto ? "Foto tauschen" : "Foto hinzufügen"}</button>`}
     <button class="del" onclick="closeSheet();delEntry(${id})">✕ Löschen</button>
     <button class="ghost" style="justify-content:center" onclick="closeSheet()">Abbrechen</button></div>`);
 }
 
-// Leute nachträglich ergänzen - vor allem bei Einheiten, die automatisch über
-// intervals.icu kommen und deshalb nur eine Person kennen.
-let crewAdd = null;
-function openCrewAdd(id) {
+// Nachträglich ändern, wer dabei war - vor allem bei Einheiten, die automatisch
+// über intervals.icu kommen und deshalb nur eine Person kennen.
+let crewEdit = null;
+function openCrewEdit(id) {
   const e = D.entries.find(x => x.id === id);
   if (!e) return toast("Eintrag nicht gefunden.");
-  const dabei = (e.group_id ? D.entries.filter(x => x.group_id === e.group_id) : [e]).map(x => x.member_id).reverse();
-  crewAdd = { id, date: e.date, picked: [] };
-  openSheet(`<h3>Wer war noch dabei?</h3>
-    <div class="sub">${sportIcon(e.sport)} ${esc(e.sport || "Sporteinheit")} · ${relDay(e.date)} · bisher ${esc(listNames(dabei.map(nameOfId)))}</div>
-    <div class="who-pick" style="margin:14px 0 6px">${D.members.filter(m => !dabei.includes(m.id)).map(m =>
-      `<button type="button" data-add="${m.id}" aria-pressed="false" onclick="toggleCrewAdd(${m.id})">${esc(m.name)}</button>`).join("")}</div>
+  // Aufsteigend nach id: zuerst steht, wer eingetragen hat.
+  const group = (e.group_id ? D.entries.filter(x => x.group_id === e.group_id) : [e]).sort((a, b) => a.id - b.id);
+  const dabei = group.map(x => x.member_id), author = dabei[0];
+  crewEdit = { id: group[0].id, date: e.date, before: dabei, now: [...dabei] };
+  openSheet(`<h3>Wer war dabei?</h3>
+    <div class="sub">${sportIcon(e.sport)} ${esc(e.sport || "Sporteinheit")} · ${relDay(e.date)} · eingetragen für ${esc(nameOfId(author))}</div>
+    <div class="who-pick" style="margin:14px 0 6px">${D.members.filter(m => m.id !== author).map(m =>
+      `<button type="button" data-crewedit="${m.id}" onclick="toggleCrewEdit(${m.id})">${esc(m.name)}</button>`).join("")}</div>
     <div class="hint" id="crewHint" aria-live="polite"></div>
-    <button id="crewSave" onclick="saveCrewAdd()">Ergänzen</button>
+    <button id="crewSave" onclick="saveCrewEdit()">Speichern</button>
     <button class="ghost" onclick="closeSheet()">Abbrechen</button>`);
-  paintCrewAdd();
+  paintCrewEdit();
 }
-function toggleCrewAdd(id) {
-  const p = crewAdd.picked;
-  crewAdd.picked = p.includes(id) ? p.filter(x => x !== id) : [...p, id];
-  paintCrewAdd();
+function toggleCrewEdit(id) {
+  const p = crewEdit.now;
+  crewEdit.now = p.includes(id) ? p.filter(x => x !== id) : [...p, id];
+  paintCrewEdit();
 }
-function paintCrewAdd() {
-  const p = crewAdd.picked;
-  document.querySelectorAll("[data-add]").forEach(b => {
-    const on = p.includes(+b.dataset.add);
+const crewDiff = () => ({
+  plus: crewEdit.now.filter(id => !crewEdit.before.includes(id)),
+  minus: crewEdit.before.filter(id => !crewEdit.now.includes(id)),
+});
+function paintCrewEdit() {
+  document.querySelectorAll("[data-crewedit]").forEach(b => {
+    const on = crewEdit.now.includes(+b.dataset.crewedit);
     b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
   });
-  $("#crewSave").disabled = !p.length;
+  const { plus, minus } = crewDiff();
+  $("#crewSave").disabled = !plus.length && !minus.length;
   // Wer am selben Tag schon etwas Eigenes hat, bekäme dieselbe Runde womöglich doppelt.
-  const doppelt = p.map(id => [id, D.entries.filter(x => x.member_id === id && x.date === crewAdd.date && x.kind !== "sick")])
+  const lines = plus.map(id => [id, D.entries.filter(x => x.member_id === id && x.date === crewEdit.date && x.kind !== "sick")])
     .filter(([, list]) => list.length)
     .map(([id, list]) => `<b>${esc(nameOfId(id))}</b> hat an dem Tag schon einen Eintrag (${esc(list.map(x => x.sport || "Sporteinheit").join(", "))}). Diese Einheit zählt dann zusätzlich.`);
-  $("#crewHint").innerHTML = doppelt.join("<br>") || "Alle Ergänzten bekommen die Einheit gutgeschrieben und eine Nachricht.";
+  if (minus.length) lines.push(`Für <b>${esc(listNames(minus.map(nameOfId)))}</b> zählt die Einheit dann nicht mehr.`);
+  $("#crewHint").innerHTML = lines.join("<br>") || "Antippen zum Ergänzen oder Entfernen. Alle anderen erfahren es per Push.";
 }
-const saveCrewAdd = guard(async () => {
+const saveCrewEdit = guard(async () => {
   const btn = $("#crewSave");
   btn.disabled = true;
   try {
-    const names = listNames(crewAdd.picked.map(nameOfId));
-    await api(`entry/${crewAdd.id}/crew`, "POST", { with: crewAdd.picked, device });
+    const { plus, minus } = crewDiff();
+    await api(`entry/${crewEdit.id}/crew`, "POST", { with: plus, without: minus, device });
     closeSheet();
     R = null;                                   // Zahlen neu rechnen lassen
-    toast(names + " ergänzt.");
+    toast([plus.length && listNames(plus.map(nameOfId)) + " ergänzt", minus.length && listNames(minus.map(nameOfId)) + " entfernt"]
+      .filter(Boolean).join(", ") + ".");
     await load();
   } finally { btn.disabled = false; }
 });
