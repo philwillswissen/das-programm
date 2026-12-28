@@ -387,6 +387,18 @@ export function commentMessage({ who, text, sport, kind, crew = 1, mine = false,
   };
 }
 
+/**
+ * Push an jemanden, der bei einer schon eingetragenen Einheit nachträglich
+ * als Mitmacher ergänzt wurde.
+ */
+export function crewAddedMessage({ names, sport, date, today }) {
+  const gestern = whenText(today, date) === "morgen";
+  return {
+    title: "🙌 Du warst dabei",
+    body: `${sport || "Sporteinheit"} mit ${nameList(names, 3)} ${gestern ? "gestern" : whenText(date, today)}: Du wurdest ergänzt, die Einheit zählt jetzt auch für dich.`,
+  };
+}
+
 /* ---------- Vorschläge für gemeinsame Einheiten ---------- */
 
 /**

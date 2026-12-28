@@ -143,7 +143,16 @@ const today = () => new Date().toISOString().slice(0, 10);
     activities.push({ id: "b" + run, type: "Ride", name: "Neue Runde", start_date_local: today() + "T17:00:00", moving_time: 3600, distance: 25000 });
     const r = await api("link/sync", "POST", { member_id: anna });
     ok(r.data.imported.length === 1 && r.data.imported[0].sport === "Radfahren", "neue Einheiten kommen weiter an");
-    for (const e of (await api("state")).data.entries.filter((e) => e.note === "Neue Runde")) await api("entry/" + e.id, "DELETE");
+    // Der Import kennt nur eine Person - die anderen kommen von Hand dazu.
+    const cleo = (await api("member", "POST", { name: "Cleo" })).data.id;
+    const runde = () => api("state").then((r) => r.data.entries.filter((e) => e.note === "Neue Runde"));
+    const quelle = (await runde())[0].id;
+    ok((await api(`entry/${quelle}/crew`, "POST", { with: [cleo] })).status === 200, "zu einer übernommenen Einheit lässt sich jemand ergänzen");
+    await api("link/sync", "POST", { member_id: anna });
+    ok((await runde()).length === 2, "der nächste Abgleich lässt die Ergänzung in Ruhe");
+    await api("entry/" + (await runde())[0].id, "DELETE");
+    await api("link/sync", "POST", { member_id: anna });
+    ok((await runde()).length === 0, "gelöscht verschwindet sie bei beiden und kommt nicht zurück");
     await api("link/remove", "POST", { member_id: anna });
   }
   server.close();

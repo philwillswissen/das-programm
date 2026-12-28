@@ -122,6 +122,28 @@ const act = async (page, text, label) => {
   ok((await page.textContent('h1')).includes("Neuer Eintrag"), "danach ist das Formular wieder leer für einen neuen Eintrag");
   ok(!!(await page.$("#file")), "und das Dateifeld ist zurück");
 
+  console.log("\n== Leute ergänzen ==");
+  await api("entry", "POST", { member_id: anna, date: today(), kind: "workout", sport: "Wandern", device: "x" });
+  await api("entry", "POST", { member_id: ben, date: today(), kind: "workout", sport: "Tennis", device: "x" });
+  await page.evaluate(() => load());
+  await page.click('nav a[href="#feed"]');
+  await page.waitForSelector('.post:has-text("Wandern")');
+  await act(page, "Wandern", "Leute ergänzen");
+  await page.waitForSelector("[data-add]");
+  ok((await page.locator("[data-add]").allTextContents()).join() === "Ben", "zur Wahl steht nur, wer noch nicht dabei ist");
+  ok(await page.isDisabled("#crewSave"), "ohne Auswahl lässt sich nichts speichern");
+  await page.click(`[data-add="${ben}"]`);
+  ok(/Ben hat an dem Tag schon einen Eintrag \(Tennis\)/.test(await page.textContent("#crewHint")), "ein eigener Eintrag am selben Tag wird erwähnt");
+  await page.waitForTimeout(400);
+  if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT + "/ergaenzen.png" });
+  await page.click("#crewSave");
+  await page.waitForSelector('.post:has-text("Anna & Ben"):has-text("Wandern")');
+  ok(true, "im Feed steht danach „Anna & Ben“");
+  await page.locator('.post:has-text("Wandern") button[title="Aktionen"]').click();
+  await page.waitForSelector("#form.on .actions");
+  ok(!(await page.$('#form button:has-text("Leute ergänzen")')), "sind alle dabei, verschwindet der Knopf");
+  await page.click('#form button:has-text("Abbrechen")');
+
   console.log("\n== Foto tauschen ==");
   // Fotos liegen lange im Browser-Cache. Wer eines tauscht, muss danach das
   // neue sehen - nicht das alte aus dem Cache.
