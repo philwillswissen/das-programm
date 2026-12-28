@@ -1,5 +1,5 @@
 import { sendPush } from "./push.js";
-import { localParts, slotFor, favourites, buildMessage, entryMessage, geocode, forecast, behindHint, kudosMessage, commentMessage, whenText, planReplyMessage, planCancelMessage, planCommentMessage } from "./nudge.js";
+import { localParts, slotFor, favourites, buildMessage, entryMessage, geocode, forecast, behindHint, kudosMessage, commentMessage, whenText, planReplyMessage, planCancelMessage, planCommentMessage, crewAddedMessage } from "./nudge.js";
 import { settle, weekOf } from "./stats.js";
 import * as icu from "./icu.js";
 import { report } from "./report.js";
@@ -593,6 +593,50 @@ export default {
         await db.prepare(`UPDATE entries SET date=?, kind=?, units=?, sport=?, note=? WHERE ${where}`)
           .bind(date, kind, units, sport, note, key).run();
         return json({ ok: true, changed: row.group_id ? "gruppe" : "einzeln" });
+      }
+
+      // Mitmacher nachträglich ergänzen - etwa bei einer automatisch
+      // übernommenen Einheit, die ja nur eine Person kennt.
+      if ((m = path.match(/^\/api\/entry\/(\d+)\/crew$/)) && method === "POST") {
+        const post = await postOf(db, m[1]);
+        if (!post) return json({ error: "Eintrag unbekannt." }, 404);
+        if (post.kind === "sick") return json({ error: "Bei einer Krankmeldung ist niemand dabei." }, 400);
+        const wanted = [...new Set((Array.isArray(body.with) ? body.with : []).map(Number))]
+          .filter((n) => Number.isInteger(n) && !post.crew.includes(n)).slice(0, 20);
+        const { results: people } = await db.prepare("SELECT id,name FROM members").all();
+        const fresh = people.filter((p) => wanted.includes(p.id));
+        if (!fresh.length) return json({ error: "Niemand zum Ergänzen ausgewählt." }, 400);
+
+        // Alles in einem Rutsch, und jede Zeile prueft selbst, ob die Person
+        // schon dabei ist: Ergaenzen zwei Handys gleichzeitig, zaehlt es einmal.
+        // Der urspruengliche Eintrag behaelt die kleinste id und damit Foto,
+        // Kudos und Kommentare.
+        const stamp = new Date().toISOString();
+        const res = await db.batch([
+          db.prepare("UPDATE entries SET group_id=? WHERE id=? AND group_id IS NULL").bind(crypto.randomUUID(), post.key),
+          ...fresh.map((p) => db
+            .prepare("INSERT INTO entries(member_id,date,kind,units,sport,note,meta,photo,created,group_id) " +
+                     "SELECT ?,date,kind,units,sport,note,meta,NULL,?,group_id FROM entries AS e WHERE id=? " +
+                     "AND NOT EXISTS (SELECT 1 FROM entries AS x WHERE x.group_id=e.group_id AND x.member_id=?)")
+            .bind(p.id, stamp, post.key, p.id)),
+          // Fuer die eigene Einheit gibt es keine Kudos - auch nicht im Nachhinein.
+          ...fresh.map((p) => db.prepare("DELETE FROM kudos WHERE entry_id=? AND member_id=?").bind(post.key, p.id)),
+        ]);
+        const added = fresh.filter((_, i) => res[i + 1].meta?.changes);
+
+        ctx.waitUntil((async () => {
+          const { date } = await db.prepare("SELECT date FROM entries WHERE id=?").bind(post.key).first();
+          const settings = await loadSettings(db);
+          const icon = await iconOf(db, post.author);
+          const crew = [...post.crew, ...added.map((p) => p.id)];
+          const name = (id) => people.find((p) => p.id === id)?.name;
+          await pushTo(env, db, added.map((p) => p.id), clean(body.device, 64), (rid) => ({
+            ...crewAddedMessage({ names: crew.filter((id) => id !== rid).map(name).filter(Boolean),
+              sport: post.sport, date, today: localToday(settings.tz) }),
+            icon, tag: "entry-" + post.key, url: "/#feed",
+          }));
+        })().catch((e) => console.log("crew push failed", String(e))));
+        return json({ ok: true, added: added.map((p) => p.id) });
       }
 
       // Foto nachträglich anhängen - etwa zu einer automatisch übernommenen Einheit.
