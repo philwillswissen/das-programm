@@ -2,7 +2,7 @@ import { sendPush } from "./push.js";
 import { localParts, slotFor, favourites, buildMessage, entryMessage, geocode, forecast, behindHint, kudosMessage, commentMessage, whenText, planReplyMessage, planCancelMessage, planCommentMessage, crewChangedMessage } from "./nudge.js";
 import { settle, weekOf, extraEntries } from "./stats.js";
 import * as icu from "./icu.js";
-import { report } from "./report.js";
+import { report, parseMeta } from "./report.js";
 import { migrate } from "./migrate.js";
 import indexHtml from "./public/index.html";
 import swJs from "./public/sw.js";
@@ -1040,9 +1040,10 @@ async function syncMember(env, db, memberId, ctx) {
   const days = link.last_check ? 2 : 14;
   const oldest = new Date(Date.now() - days * 864e5).toISOString().slice(0, 10);
 
+  const access = { ...link, base: env.ICU_BASE };
   let list;
   try {
-    list = await icu.activitiesSince({ ...link, base: env.ICU_BASE }, oldest);
+    list = await icu.activitiesSince(access, oldest);
   } catch (e) {
     console.log("Import für", member.name, "fehlgeschlagen:", String(e.message || e));
     return [];
@@ -1054,6 +1055,14 @@ async function syncMember(env, db, memberId, ctx) {
   for (const act of list) {
     const m = icu.mapActivity(act);
     if (!isDate(m.date) || m.minutes < IMPORT_MIN_MINUTES) continue;
+
+    // Neue Ski-Einheit: gleich mit den Abfahrten eintragen, damit auch die
+    // Benachrichtigung stimmt. Klappt das nicht, holt fixRuns es spaeter nach.
+    if (icu.hasLift(m.sport) && m.meta?.Distanz &&
+        !(await db.prepare("SELECT 1 FROM entries WHERE ext_id=? UNION SELECT 1 FROM dropped WHERE ext_id=?").bind(m.extId, m.extId).first())) {
+      const runs = await icu.runsOf(access, m.extId, act.distance || act.icu_distance).catch(() => null);
+      m.meta = icu.withRuns(m.meta, runs, m.sport);
+    }
 
     // Geloeschte Einheiten (Tabelle dropped) bleiben geloescht.
     const res = await db
@@ -1073,7 +1082,42 @@ async function syncMember(env, db, memberId, ctx) {
       member.name, "import").catch((e) => console.log("notify", String(e)));
     if (ctx) ctx.waitUntil(sending); else await sending;
   }
+  await fixRuns(db, access, member.id).catch((e) => console.log("Abfahrten für", member.name, String(e?.message || e)));
   return added;
+}
+
+// Ski-Einheiten, bei denen noch die Gesamtstrecke mit Lift steht, bekommen die
+// Strecke der Abfahrten nachgetragen - auch bei denen, die dabei waren. Das
+// trifft Importe von frueher und solche, die intervals.icu beim Import noch
+// nicht ausgewertet hatte. Dauer und alles andere bleiben, wie sie sind.
+const RUNS_DAYS = 14;
+const RUNS_RETRY_MS = 15 * 60e3;
+
+async function fixRuns(db, access, memberId) {
+  const since = new Date(Date.now() - RUNS_DAYS * 864e5).toISOString().slice(0, 10);
+  const { results } = await db
+    .prepare("SELECT id,sport,meta,ext_id,group_id FROM entries WHERE member_id=? AND date>=? AND ext_id LIKE 'icu:%' AND meta IS NOT NULL")
+    .bind(memberId, since).all();
+  for (const row of results) {
+    if (!icu.hasLift(row.sport)) continue;
+    let meta;
+    try { meta = JSON.parse(row.meta); } catch { continue; }
+    if (!meta?.Distanz || meta[icu.WITH_LIFT]) continue;
+
+    // Ohne erkennbare Abfahrten nicht bei jedem Lauf neu fragen.
+    const key = "runs:" + row.ext_id;
+    const now = Date.now();
+    const tried = await db.prepare("SELECT exp FROM cache WHERE k=?").bind(key).first();
+    if (tried?.exp > now) continue;
+    await db.prepare("INSERT OR REPLACE INTO cache(k,v,exp) VALUES(?,?,?)").bind(key, "1", now + RUNS_RETRY_MS).run();
+
+    const runs = await icu.runsOf(access, row.ext_id, parseMeta(row.meta).km * 1000).catch(() => null);
+    if (!runs) continue;
+    const next = JSON.stringify(icu.withRuns(meta, runs, row.sport));
+    // Nur Eintraege mit genau diesen Werten: eigene Messwerte bleiben stehen.
+    await db.prepare("UPDATE entries SET meta=? WHERE meta=? AND (id=? OR group_id=?)")
+      .bind(next, row.meta, row.id, row.group_id).run();
+  }
 }
 
 // Wattwerte kamen erst spaeter dazu. Bei schon importierten Einheiten werden

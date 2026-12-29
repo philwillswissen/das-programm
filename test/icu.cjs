@@ -54,6 +54,26 @@ const today = () => new Date().toISOString().slice(0, 10);
   const leer = icu.mapActivity({ id: 9, type: "Yoga", start_date_local: today() + "T10:00:00", moving_time: 2400 });
   ok(!leer.meta.Distanz && leer.meta.Dauer === "40 min", "ohne Strecke bleibt die Dauer stehen");
 
+  console.log("\n== Ski und Snowboard: nur die Abfahrten ==");
+  // Echte Werte vom 29.12.2026: die Uhr nennt 21,18 km und 3:32:47 h für neun
+  // Abfahrten, die Gesamtstrecke der Datei sind 33,08 km mit Lift.
+  const ABFAHRTEN = [[1141.74, 795], [1090.6, 1171], [5096.98, 2981], [601.16, 1064], [3360.3, 2339],
+    [1531.81, 952], [4024.01, 1511], [316.6, 260], [3932.38, 1692]];
+  const TAG = [{ type: "RECOVERY", distance: 73.2, moving_time: 158 },
+    ...ABFAHRTEN.flatMap(([distance, moving_time]) => [{ type: "WORK", distance, moving_time }, { type: "RECOVERY", distance: 1323, moving_time: 700 }])];
+  const board = icu.mapActivity({ id: 12, type: "Snowboard", start_date_local: today() + "T10:00:00",
+    moving_time: 14460, distance: 33080, total_elevation_gain: 3707, average_heartrate: 90, calories: 1098 });
+  const runs = icu.sumRuns(TAG, 33080);
+  const piste = icu.withRuns(board.meta, runs, board.sport);
+  ok(piste.Distanz === "21,10 km", "Distanz zählt nur die Abfahrten (" + piste.Distanz + ")");
+  ok(piste["Mit Lift"] === "33,08 km", "die Gesamtstrecke bleibt daneben stehen");
+  ok(piste.Schnitt === "5,9 km/h", "der Schnitt gilt für die Abfahrten (" + piste.Schnitt + ")");
+  ok(piste.Dauer === board.meta.Dauer && piste.Puls === "90 bpm" && piste.Anstieg === "3707 hm" && piste.kcal === "1098", "Dauer, Puls, Anstieg und kcal bleiben");
+  ok(icu.sumRuns([{ type: "WORK", distance: 20000, moving_time: 9000 }], 33080) === null, "ein einziges Intervall ohne Lift sagt nichts aus");
+  ok(icu.sumRuns([], 33080) === null && icu.sumRuns(undefined, 33080) === null, "ohne Intervalle bleibt alles beim Alten");
+  ok(icu.withRuns(board.meta, null, "Snowboard") === board.meta, "ohne Abfahrten bleibt die Gesamtstrecke");
+  ok(!icu.hasLift("Skitour") && !icu.hasLift("Langlauf") && !icu.hasLift("Radfahren"), "Skitour, Langlauf und Rad sind nicht betroffen");
+
   console.log("\n== Gleiche Werte wie beim Datei-Upload ==");
   // Der Browser rechnet beim Hochladen einer GPX-Datei selbst. Beide Wege
   // müssen dasselbe anzeigen, sonst sieht ein importierter Lauf anders aus
@@ -112,10 +132,14 @@ const today = () => new Date().toISOString().slice(0, 10);
   // Ein kleiner Dienst, der sich wie intervals.icu verhält.
   let activities = [];
   let lastAuth = "";
+  const intervals = {}, asked = [];
   const server = http.createServer((req, res) => {
-    lastAuth = req.headers.authorization || "";
+    // Reste früherer Suiten können hierher noch Pushes schicken - die zählen nicht.
+    if (req.url.startsWith("/api/v1/")) lastAuth = req.headers.authorization || "";
     const u = new URL(req.url, "http://x");
     res.setHeader("content-type", "application/json");
+    const iv = u.pathname.match(/\/activity\/([^/]+)\/intervals$/);
+    if (iv) { asked.push(iv[1]); return res.end(JSON.stringify({ id: iv[1], icu_intervals: intervals[iv[1]] || [] })); }
     if (u.pathname.endsWith("/profile")) return res.end(JSON.stringify({ athlete: { name: "Anna Beispiel" } }));
     res.end(JSON.stringify(activities));
   });
@@ -153,6 +177,42 @@ const today = () => new Date().toISOString().slice(0, 10);
     await api("entry/" + (await runde())[0].id, "DELETE");
     await api("link/sync", "POST", { member_id: anna });
     ok((await runde()).length === 0, "gelöscht verschwindet sie bei beiden und kommt nicht zurück");
+
+    console.log("\n== Import: Ski-Distanz aus den Abfahrten ==");
+    const ski = (id, name) => ({ id: id + run, type: "Snowboard", name, start_date_local: today() + "T10:00:00", moving_time: 14460, distance: 33080 });
+    const named = (n) => api("state").then((r) => r.data.entries.filter((e) => e.note === n).map((e) => ({ ...e, meta: JSON.parse(e.meta) })));
+    const sync = () => api("link/sync", "POST", { member_id: anna });
+    intervals["c" + run] = TAG;
+    activities.push(ski("c", "Pistentag"));
+    await sync();
+    const [tag] = await named("Pistentag");
+    ok(tag.meta.Distanz === "21,10 km" && tag.meta["Mit Lift"] === "33,08 km", "neu übernommen: gleich mit der Strecke der Abfahrten");
+    await sync();
+    ok(asked.filter((x) => x === "c" + run).length === 1, "danach wird nicht noch einmal gefragt");
+
+    // Noch nicht ausgewertet: erst Gesamtstrecke, später nachgetragen.
+    activities.push(ski("d", "Spät ausgewertet"));
+    await sync();
+    const [spaet] = await named("Spät ausgewertet");
+    ok(spaet.meta.Distanz === "33,08 km" && !spaet.meta["Mit Lift"], "ohne Intervalle steht erst einmal die Gesamtstrecke");
+    const before = asked.length;
+    await sync();
+    ok(asked.length === before, "und es wird nicht bei jedem Abgleich neu gefragt");
+
+    // Schon vorhanden, ohne Abfahrten und mit jemandem dabei: als Rad
+    // übernommen und umbenannt, so steht ein Eintrag mit Gesamtstrecke da.
+    intervals["e" + run] = TAG;
+    activities.push({ ...ski("e", "Altbestand"), type: "Ride" });
+    await sync();
+    const alt = (await named("Altbestand"))[0];
+    ok(alt.meta.Distanz === "33,08 km" && !asked.includes("e" + run), "beim Rad bleibt die Gesamtstrecke, ohne Nachfrage");
+    await api(`entry/${alt.id}/crew`, "POST", { with: [cleo] });
+    const edited = await api("entry/" + alt.id, "POST", { date: today(), kind: "workout", sport: "Snowboard", note: "Altbestand" });
+    await sync();
+    const neu = await named("Altbestand");
+    ok(edited.status === 200 && neu.length === 2 && neu.every((e) => e.meta.Distanz === "21,10 km" && e.meta["Mit Lift"] === "33,08 km"),
+       "vorhandene Ski-Einträge werden nachgezogen, auch bei denen, die dabei waren (" + neu.map((e) => e.meta.Distanz).join(", ") + ")");
+    ok(neu.every((e) => e.meta.Dauer === alt.meta.Dauer), "die Dauer bleibt dabei gleich");
     await api("link/remove", "POST", { member_id: anna });
   }
   server.close();

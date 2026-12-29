@@ -11,6 +11,7 @@
 // Schnittstelle laut https://intervals.icu/api/v1/docs:
 //   Basic-Auth, Benutzer "API_KEY", Passwort = der Schlüssel
 //   GET /api/v1/athlete/{id}/activities?oldest=&newest=
+//   GET /api/v1/activity/{id}/intervals   (nur bei Ski und Snowboard)
 
 const BASE = "https://intervals.icu/api/v1";
 // Nur fuer lokale Tests: ICU_BASE in .dev.vars zeigt auf einen Testdienst.
@@ -23,10 +24,12 @@ const normId = (id) => {
   return /^\d+$/.test(v) ? "i" + v : v;   // "123456" und "i123456" sind dasselbe
 };
 
-async function call(link, path) {
+const call = (link, path) => request(link, "/athlete/" + normId(link.athlete_id) + path);
+
+async function request(link, path) {
   let res;
   try {
-    res = await fetch(baseOf(link) + "/athlete/" + normId(link.athlete_id) + path, {
+    res = await fetch(baseOf(link) + path, {
       headers: { authorization: auth(link.api_key), accept: "application/json" },
     });
   } catch {
@@ -51,6 +54,41 @@ export async function activitiesSince(link, oldestDate) {
   const q = new URLSearchParams({ oldest: oldestDate, limit: "50" });
   const list = await call(link, "/activities?" + q);
   return Array.isArray(list) ? list : [];
+}
+
+/* ---------- Ski und Snowboard: nur die Abfahrten ---------- */
+
+// Die Gesamtstrecke einer Pistenaufzeichnung enthält auch die Lifte. Garmin
+// zeigt dagegen nur die Abfahrten, und die stehen bei intervals.icu als
+// Intervalle: WORK ist eine Abfahrt, RECOVERY sind Lift und Pause.
+const LIFT_SPORTS = new Set(["Skifahren", "Snowboard"]);
+export const WITH_LIFT = "Mit Lift";
+export const hasLift = (sport) => LIFT_SPORTS.has(sport);
+
+/** Strecke (m) und Zeit (s) aller Abfahrten, oder null, wenn nichts Brauchbares da ist. */
+export function sumRuns(intervals, totalMeters) {
+  if (!Array.isArray(intervals)) return null;
+  const runs = intervals.filter((i) => i?.type === "WORK" && i.distance > 0);
+  // Ohne Trennung in Abfahrt und Lift sagen die Intervalle nichts aus.
+  if (!runs.length || !intervals.some((i) => i?.type === "RECOVERY" && i.distance > 0)) return null;
+  const sum = (key) => runs.reduce((n, i) => n + (Number(i[key]) || 0), 0);
+  const meters = sum("distance");
+  if (meters < 300 || meters >= totalMeters) return null;
+  return { meters, sec: sum("moving_time") };
+}
+
+/** Holt die Abfahrten einer Einheit. extId ist unsere Kennung ("icu:i123"). */
+export async function runsOf(link, extId, totalMeters) {
+  const res = await request(link, "/activity/" + encodeURIComponent(extId.replace(/^icu:/, "")) + "/intervals");
+  return sumRuns(res?.icu_intervals, totalMeters);
+}
+
+/** Distanz und Schnitt auf die Abfahrten umstellen; die Gesamtstrecke bleibt daneben stehen. */
+export function withRuns(meta, runs, sport) {
+  if (!meta?.Distanz || !runs) return meta;
+  const { Distanz, Dauer, Schnitt, Tempo, ...more } = meta;
+  const { Distanz: km, Schnitt: speed } = buildMeta({ km: runs.meters / 1000, sec: runs.sec }, sport);
+  return { Distanz: km, ...(Dauer && { Dauer }), ...(speed && { Schnitt: speed }), [WITH_LIFT]: Distanz, ...more };
 }
 
 /* ---------- Sportarten ---------- */
